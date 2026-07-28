@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#070d1f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>AAMTV Odia Media Network | Voice of Truth • Voice of Odisha</title>
+<meta name="description" content="AAMTV ODIA MEDIA NETWORK — Odia and English news on YouTube and Facebook. Voice of Truth, Voice of Odisha.">
+
+<!-- Google Fonts -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800;900&family=Inter:wght@300;400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+
+<!-- Font Awesome -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+
+<!-- Bootstrap 5 -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+
+<!-- AOS Animation Library -->
+<link rel="stylesheet" href="https://unpkg.com/aos@2.3.1/dist/aos.css">
+
+<!-- Custom Stylesheet -->
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ============ LOADING SCREEN ============ -->
+<div id="loader">
+  <div class="loader-inner">
+    <div class="loader-logo">
+      <span class="l-blue">AAM</span><span class="l-green">TV</span>
+    </div>
+    <div class="loader-bar"><span></span></div>
+    <p class="loader-text">TUNING THE FREQUENCY OF TRUTH…</p>
+  </div>
+</div>
+
+<!-- ============ SCROLL PROGRESS BAR ============ -->
+<div id="scrollProgress"></div>
+
+<!-- ============ CURSOR GLOW ============ -->
+<div id="cursorGlow"></div>
+
+<!-- ============ BREAKING NEWS TICKER ============ -->
+<div id="breakingBar">
+  <div class="breaking-tag"><span class="live-dot"></span>LIVE</div>
+  <div class="breaking-track">
+    <div class="breaking-track-inner">
+      <span>AAMTV ODIA MEDIA NETWORK now streaming 24x7 on YouTube &amp; Facebook</span>
+      <span>ଆମ ଟିଭି — ସତ୍ୟର ସ୍ୱର, ଓଡ଼ିଶାର ସ୍ୱର</span>
+      <span>Subscribe now for daily Odisha news, ground reports &amp; live programs</span>
+      <span>ଆମ ପରିବାର ସହ ଯୋଡ଼ି ହୁଅନ୍ତୁ — Follow AAMTV on all platforms</span>
+    </div>
+  </div>
+</div>
+
+<!-- ============ NAVBAR ============ -->
+<nav id="mainNav" class="navbar navbar-expand-lg fixed-top">
+  <div class="container-fluid px-3 px-lg-5">
+    <a class="navbar-brand" href="#home">
+      <img src="assets/images/logo.jpg" alt="AAMTV Logo" class="nav-logo">
+      <span class="brand-text">AAM<span class="txt-green">TV</span></span>
+    </a>
+    <div class="d-flex align-items-center gap-2 order-lg-3">
+      <button id="darkToggle" class="theme-toggle" aria-label="Toggle dark mode">
+        <i class="fa-solid fa-circle-half-stroke"></i>
+      </button>
+      <button class="navbar-toggler" type="button" id="navOpenBtn" aria-label="Open menu">
+        <i class="fa-solid fa-bars"></i>
+      </button>
+    </div>
+    <div class="navbar-collapse" id="navMenu">
+      <button class="nav-close-btn" id="navCloseBtn" aria-label="Close menu"><i class="fa-solid fa-xmark"></i></button>
+      <ul class="navbar-nav ms-auto align-items-lg-center gap-lg-1">
+        <li class="nav-item" style="--i:0"><a class="nav-link" href="#home">Home</a></li>
+        <li class="nav-item" style="--i:1"><a class="nav-link" href="#about">About</a></li>
+        <li class="nav-item" style="--i:2"><a class="nav-link" href="#owner">Owner</a></li>
+        <li class="nav-item" style="--i:3"><a class="nav-link" href="#editors">Editors</a></li>
+        <li class="nav-item" style="--i:4"><a class="nav-link" href="#team">Our Team</a></li>
+        <li class="nav-item" style="--i:5"><a class="nav-link" href="#gallery">Gallery</a></li>
+        <li class="nav-item" style="--i:6"><a class="nav-link" href="#achievements">Achievements</a></li>
+        <li class="nav-item" style="--i:7"><a class="nav-link" href="#youtube">YouTube</a></li>
+        <li class="nav-item" style="--i:8"><a class="nav-link" href="#facebook">Facebook</a></li>
+        <li class="nav-item" style="--i:9"><a class="nav-link" href="#contact">Contact</a></li>
+        <li class="nav-item" style="--i:10"><a class="nav-link nav-app-link" href="#app">Download App</a></li>
+      </ul>
+    </div>
+  </div>
+</nav>
+
+<!-- ============ HERO SECTION ============ -->
+<header id="home" class="hero">
+  <canvas id="particleCanvas"></canvas>
+  <div class="hero-vignette"></div>
+  <div class="container hero-content text-center">
+    <div class="hero-logo-wrap" data-aos="zoom-in" data-aos-duration="900">
+      <img src="assets/images/logo.jpg" alt="AAMTV Odia Media Network" class="hero-logo">
+    </div>
+    <h1 class="hero-title">
+      <span class="reveal-line" data-text="AAMTV">AAMTV</span>
+      <span class="reveal-line delay-1" data-text="ODIA MEDIA NETWORK">ODIA MEDIA NETWORK</span>
+    </h1>
+    <p class="hero-tagline" data-aos="fade-up" data-aos-delay="400">Voice of Truth <span class="dot-sep">•</span> Voice of Odisha</p>
+    <p class="hero-sub"><span id="typedText"></span><span class="type-cursor">|</span></p>
+
+    <div class="headline-strip" data-aos="fade-up" data-aos-delay="600">
+      <i class="fa-solid fa-bolt"></i>
+      <div class="headline-scroll">
+        <span>Odisha's fastest-growing digital news network</span>
+        <span>Ground reports from every district</span>
+        <span>Trusted by lakhs of viewers across Odisha</span>
+      </div>
+    </div>
+
+    <div class="hero-btns" data-aos="fade-up" data-aos-delay="800">
+      <a href="https://www.youtube.com/@AAMTVOdisha" target="_blank" rel="noopener" class="btn-glow btn-red"><i class="fa-brands fa-youtube"></i> Watch on YouTube</a>
+      <a href="https://www.facebook.com/AAMTVOdisha" target="_blank" rel="noopener" class="btn-glow btn-blue"><i class="fa-brands fa-facebook"></i> Follow on Facebook</a>
+      <a href="#contact" class="btn-glow btn-green"><i class="fa-solid fa-phone"></i> Contact Us</a>
+    </div>
+  </div>
+  <div class="scroll-cue" data-aos="fade-in" data-aos-delay="1200">
+    <span></span> SCROLL
+  </div>
+</header>
+
+<!-- ============ TRUSTED PLATFORMS MARQUEE ============ -->
+<div class="platform-strip">
+  <div class="platform-track">
+    <div class="platform-track-inner">
+      <a href="https://www.youtube.com/@AAMTVOdisha" target="_blank" rel="noopener"><i class="fa-brands fa-youtube"></i> YouTube</a>
+      <a href="https://www.facebook.com/AAMTVOdisha" target="_blank" rel="noopener"><i class="fa-brands fa-facebook"></i> Facebook</a>
+      <a href="https://www.instagram.com/aamtvodisha" target="_blank" rel="noopener"><i class="fa-brands fa-instagram"></i> Instagram</a>
+      <a href="https://news.google.com" target="_blank" rel="noopener"><i class="fa-brands fa-google"></i> Google News</a>
+      <a href="https://wa.me/919000000000" target="_blank" rel="noopener"><i class="fa-brands fa-whatsapp"></i> WhatsApp</a>
+      <a href="https://twitter.com/aamtvodisha" target="_blank" rel="noopener"><i class="fa-brands fa-x-twitter"></i> X / Twitter</a>
+      <!-- duplicate set for seamless infinite loop -->
+      <a href="https://www.youtube.com/@AAMTVOdisha" target="_blank" rel="noopener"><i class="fa-brands fa-youtube"></i> YouTube</a>
+      <a href="https://www.facebook.com/AAMTVOdisha" target="_blank" rel="noopener"><i class="fa-brands fa-facebook"></i> Facebook</a>
+      <a href="https://www.instagram.com/aamtvodisha" target="_blank" rel="noopener"><i class="fa-brands fa-instagram"></i> Instagram</a>
+      <a href="https://news.google.com" target="_blank" rel="noopener"><i class="fa-brands fa-google"></i> Google News</a>
+      <a href="https://wa.me/919000000000" target="_blank" rel="noopener"><i class="fa-brands fa-whatsapp"></i> WhatsApp</a>
+      <a href="https://twitter.com/aamtvodisha" target="_blank" rel="noopener"><i class="fa-brands fa-x-twitter"></i> X / Twitter</a>
+    </div>
+  </div>
+</div>
+
+<!-- ============ ABOUT SECTION ============ -->
+<section id="about" class="section about-section">
+  <div class="container">
+    <div class="row align-items-center g-5">
+      <div class="col-lg-6" data-aos="fade-right">
+        <p class="eyebrow">Who We Are</p>
+        <h2 class="section-title">About AAMTV <span class="grad-text">Odia Media Network</span></h2>
+        <p class="lead-text">
+          AAMTV Odia Media Network is a fast-growing digital news organization delivering credible,
+          fast and fearless journalism to the people of Odisha. Broadcasting daily on YouTube and
+          Facebook, our newsroom covers politics, society, culture, sports and ground-level stories
+          from every corner of the state — in both Odia and English.
+        </p>
+        <p class="lead-text odia-text">
+          ଆମ ଟିଭି ଓଡ଼ିଶା ମିଡିଆ ନେଟୱାର୍କ ଏକ ଦ୍ରୁତ ବିକଶିତ ଡିଜିଟାଲ ସମ୍ବାଦ ସଂସ୍ଥା, ଯାହା ଓଡ଼ିଶାର ଲୋକଙ୍କ ପାଇଁ
+          ବିଶ୍ୱସନୀୟ ଏବଂ ନିର୍ଭୀକ ସାମ୍ବାଦିକତା ପରିବେଷଣ କରିଥାଏ। ଆମେ ପ୍ରତିଦିନ YouTube ଏବଂ Facebook ରେ
+          ପ୍ରସାରଣ କରୁ, ରାଜନୀତି, ସମାଜ, ସଂସ୍କୃତି, କ୍ରୀଡ଼ା ଏବଂ ଜମିସ୍ତରୀୟ ଖବରକୁ ଓଡ଼ିଆ ଓ ଇଂରାଜୀ ଭାଷାରେ ଉପସ୍ଥାପନ କରୁ।
+        </p>
+        <div class="about-stats">
+          <div><span>24x7</span>Live Coverage</div>
+          <div><span>30+</span>Districts Reached</div>
+          <div><span>2</span>Languages</div>
+        </div>
+      </div>
+      <div class="col-lg-6" data-aos="fade-left">
+        <div class="about-img-wrap">
+          <img src="https://picsum.photos/id/180/640/760" alt="AAMTV Newsroom — sample reference photo" class="img-fluid rounded-4 about-img">
+          <div class="glass-badge"><i class="fa-solid fa-satellite-dish"></i> On Air</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ OWNER SECTION ============ -->
+<section id="owner" class="section owner-section">
+  <div class="container">
+    <p class="eyebrow text-center">Leadership</p>
+    <h2 class="section-title text-center" data-aos="fade-up">Founder &amp; CEO</h2>
+    <div class="owner-card glass-card" data-aos="zoom-in">
+      <div class="owner-img-wrap">
+        <img src="https://randomuser.me/api/portraits/men/52.jpg" alt="Sample Owner — reference photo" class="owner-img">
+      </div>
+      <div class="owner-info">
+        <h3>Sample Owner</h3>
+        <p class="role-tag">Founder &amp; CEO, AAMTV Odia Media Network</p>
+        <p class="owner-desc">
+          With a vision to give Odisha an independent and fearless media voice, Sample Owner founded
+          AAMTV Odia Media Network to bring truthful, fast and people-first journalism to every
+          household. Under this leadership, AAMTV has grown into one of the state's most trusted
+          digital news destinations.
+        </p>
+        <div class="social-row">
+          <a href="https://www.facebook.com/AAMTVOdisha" target="_blank" rel="noopener"><i class="fa-brands fa-facebook-f"></i></a>
+          <a href="https://www.youtube.com/@AAMTVOdisha" target="_blank" rel="noopener"><i class="fa-brands fa-youtube"></i></a>
+          <a href="https://www.instagram.com/aamtvodisha" target="_blank" rel="noopener"><i class="fa-brands fa-instagram"></i></a>
+          <a href="https://twitter.com/aamtvodisha" target="_blank" rel="noopener"><i class="fa-brands fa-x-twitter"></i></a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ EDITOR SECTION ============ -->
+<section id="editors" class="section editors-section">
+  <div class="container">
+    <p class="eyebrow text-center">The Newsroom</p>
+    <h2 class="section-title text-center" data-aos="fade-up">Our Editorial Desk</h2>
+    <div class="row g-4 justify-content-center">
+      <!-- editor cards injected via loop pattern below -->
+      <div class="col-6 col-lg-3" data-aos="fade-up" data-aos-delay="0">
+        <div class="editor-card tilt-card">
+          <div class="editor-img-ring"><img src="https://randomuser.me/api/portraits/men/34.jpg" alt="Editor-in-Chief — reference photo" loading="lazy"></div>
+          <h4>Editor-in-Chief</h4>
+          <p class="role-tag">Editorial Leadership</p>
+        </div>
+      </div>
+      <div class="col-6 col-lg-3" data-aos="fade-up" data-aos-delay="100">
+        <div class="editor-card tilt-card">
+          <div class="editor-img-ring"><img src="https://randomuser.me/api/portraits/women/45.jpg" alt="Managing Editor — reference photo" loading="lazy"></div>
+          <h4>Managing Editor</h4>
+          <p class="role-tag">Daily Operations</p>
+        </div>
+      </div>
+      <div class="col-6 col-lg-3" data-aos="fade-up" data-aos-delay="200">
+        <div class="editor-card tilt-card">
+          <div class="editor-img-ring"><img src="https://randomuser.me/api/portraits/men/65.jpg" alt="Executive Editor — reference photo" loading="lazy"></div>
+          <h4>Executive Editor</h4>
+          <p class="role-tag">Content Strategy</p>
+        </div>
+      </div>
+      <div class="col-6 col-lg-3" data-aos="fade-up" data-aos-delay="300">
+        <div class="editor-card tilt-card">
+          <div class="editor-img-ring"><img src="https://randomuser.me/api/portraits/women/68.jpg" alt="News Coordinator — reference photo" loading="lazy"></div>
+          <h4>News Coordinator</h4>
+          <p class="role-tag">Field Coordination</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ OUR TEAM SECTION ============ -->
+<section id="team" class="section team-section">
+  <div class="container">
+    <p class="eyebrow text-center">The People Behind AAMTV</p>
+    <h2 class="section-title text-center" data-aos="fade-up">Our Team</h2>
+    <div class="row g-4">
+      <div class="col-sm-6 col-lg-3" data-aos="fade-right">
+        <div class="team-card"><img src="https://randomuser.me/api/portraits/men/11.jpg" alt="Reporter — reference photo" loading="lazy"><div class="team-info"><h5>Reporter</h5><p>Ground News Coverage</p></div></div>
+      </div>
+      <div class="col-sm-6 col-lg-3" data-aos="fade-left">
+        <div class="team-card"><img src="https://randomuser.me/api/portraits/men/23.jpg" alt="Camera Person — reference photo" loading="lazy"><div class="team-info"><h5>Camera Person</h5><p>Field Cinematography</p></div></div>
+      </div>
+      <div class="col-sm-6 col-lg-3" data-aos="fade-right">
+        <div class="team-card"><img src="https://randomuser.me/api/portraits/women/12.jpg" alt="Video Editor — reference photo" loading="lazy"><div class="team-info"><h5>Video Editor</h5><p>Post Production</p></div></div>
+      </div>
+      <div class="col-sm-6 col-lg-3" data-aos="fade-left">
+        <div class="team-card"><img src="https://randomuser.me/api/portraits/women/23.jpg" alt="Graphic Designer — reference photo" loading="lazy"><div class="team-info"><h5>Graphic Designer</h5><p>Visual Design</p></div></div>
+      </div>
+      <div class="col-sm-6 col-lg-3" data-aos="fade-right">
+        <div class="team-card"><img src="https://randomuser.me/api/portraits/women/33.jpg" alt="Anchor — reference photo" loading="lazy"><div class="team-info"><h5>Anchor</h5><p>News Presentation</p></div></div>
+      </div>
+      <div class="col-sm-6 col-lg-3" data-aos="fade-left">
+        <div class="team-card"><img src="https://randomuser.me/api/portraits/men/41.jpg" alt="Content Writer — reference photo" loading="lazy"><div class="team-info"><h5>Content Writer</h5><p>Story &amp; Script Writing</p></div></div>
+      </div>
+      <div class="col-sm-6 col-lg-3" data-aos="fade-right">
+        <div class="team-card"><img src="https://randomuser.me/api/portraits/men/56.jpg" alt="Digital Manager — reference photo" loading="lazy"><div class="team-info"><h5>Digital Manager</h5><p>Platform Management</p></div></div>
+      </div>
+      <div class="col-sm-6 col-lg-3" data-aos="fade-left">
+        <div class="team-card"><img src="https://randomuser.me/api/portraits/men/77.jpg" alt="Technical Support — reference photo" loading="lazy"><div class="team-info"><h5>Technical Support</h5><p>Broadcast Technology</p></div></div>
+      </div>
+      <div class="col-sm-6 col-lg-3" data-aos="fade-right">
+        <div class="team-card"><img src="https://randomuser.me/api/portraits/women/56.jpg" alt="Social Media Manager — reference photo" loading="lazy"><div class="team-info"><h5>Social Media Manager</h5><p>Audience Engagement</p></div></div>
+      </div>
+      <div class="col-sm-6 col-lg-3" data-aos="fade-left">
+        <div class="team-card"><img src="https://randomuser.me/api/portraits/women/77.jpg" alt="Marketing — reference photo" loading="lazy"><div class="team-info"><h5>Marketing</h5><p>Brand &amp; Growth</p></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ WHO DOES WHAT SECTION ============ -->
+<section id="whodoeswhat" class="section wdw-section">
+  <div class="container">
+    <p class="eyebrow text-center">Behind The Scenes</p>
+    <h2 class="section-title text-center" data-aos="fade-up">Who Does What</h2>
+    <div class="wdw-grid">
+      <div class="wdw-card" data-aos="fade-up" data-aos-delay="0">
+        <img src="https://randomuser.me/api/portraits/men/11.jpg" alt="Reporter — reference photo" loading="lazy">
+        <div>
+          <h5>Reporter</h5>
+          <p class="role-tag">On-Ground News Gathering</p>
+          <p>Travels across Odisha to capture first-hand stories, verify facts on-site, and file
+            timely reports directly from the field.</p>
+        </div>
+      </div>
+      <div class="wdw-card" data-aos="fade-up" data-aos-delay="100">
+        <img src="https://randomuser.me/api/portraits/men/23.jpg" alt="Camera Person — reference photo" loading="lazy">
+        <div>
+          <h5>Camera Person</h5>
+          <p class="role-tag">Visual Storytelling</p>
+          <p>Frames and films every story with cinematic precision, ensuring every broadcast looks
+            sharp, stable and professional.</p>
+        </div>
+      </div>
+      <div class="wdw-card" data-aos="fade-up" data-aos-delay="200">
+        <img src="https://randomuser.me/api/portraits/women/33.jpg" alt="Anchor — reference photo" loading="lazy">
+        <div>
+          <h5>Anchor</h5>
+          <p class="role-tag">Studio Presentation</p>
+          <p>Delivers the news to viewers with clarity and authority, anchoring live bulletins and
+            special programs.</p>
+        </div>
+      </div>
+      <div class="wdw-card" data-aos="fade-up" data-aos-delay="300">
+        <img src="https://randomuser.me/api/portraits/women/23.jpg" alt="Graphic Designer — reference photo" loading="lazy">
+        <div>
+          <h5>Graphic Designer</h5>
+          <p class="role-tag">Visual Identity</p>
+          <p>Designs lower-thirds, thumbnails and on-screen graphics that keep AAMTV's broadcasts
+            visually consistent and premium.</p>
+        </div>
+      </div>
+      <div class="wdw-card" data-aos="fade-up" data-aos-delay="400">
+        <img src="https://randomuser.me/api/portraits/men/56.jpg" alt="Digital Manager — reference photo" loading="lazy">
+        <div>
+          <h5>Digital Manager</h5>
+          <p class="role-tag">Platform &amp; Distribution</p>
+          <p>Manages upload schedules, SEO and platform performance across YouTube, Facebook and the
+            AAMTV app.</p>
+        </div>
+      </div>
+      <div class="wdw-card" data-aos="fade-up" data-aos-delay="500">
+        <img src="https://randomuser.me/api/portraits/women/56.jpg" alt="Social Media Manager — reference photo" loading="lazy">
+        <div>
+          <h5>Social Media Manager</h5>
+          <p class="role-tag">Audience Engagement</p>
+          <p>Keeps AAMTV's community engaged with real-time updates, polls and behind-the-scenes
+            content across social platforms.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ MEMORIES / GALLERY SECTION ============ -->
+<section id="gallery" class="section gallery-section">
+  <div class="container">
+    <p class="eyebrow text-center">Moments</p>
+    <h2 class="section-title text-center" data-aos="fade-up">Memories</h2>
+    <div class="masonry-grid">
+      <div class="masonry-item tall" data-cap="Live Broadcast Day" data-aos="fade-up"><img src="https://picsum.photos/id/1/500/700" alt="Live Broadcast Day — reference photo" loading="lazy" data-caption="Live Broadcast Day"></div>
+      <div class="masonry-item" data-cap="Field Reporting" data-aos="fade-up" data-aos-delay="100"><img src="https://picsum.photos/id/48/500/400" alt="Field Reporting — reference photo" loading="lazy" data-caption="Field Reporting"></div>
+      <div class="masonry-item" data-cap="Studio Setup" data-aos="fade-up" data-aos-delay="200"><img src="https://picsum.photos/id/96/500/420" alt="Studio Setup — reference photo" loading="lazy" data-caption="Studio Setup"></div>
+      <div class="masonry-item tall" data-cap="Award Night" data-aos="fade-up" data-aos-delay="150"><img src="https://picsum.photos/id/177/500/700" alt="Award Night — reference photo" loading="lazy" data-caption="Award Night"></div>
+      <div class="masonry-item" data-cap="Team Meeting" data-aos="fade-up" data-aos-delay="250"><img src="https://picsum.photos/id/225/500/400" alt="Team Meeting — reference photo" loading="lazy" data-caption="Team Meeting"></div>
+      <div class="masonry-item" data-cap="Community Event" data-aos="fade-up" data-aos-delay="300"><img src="https://picsum.photos/id/338/500/450" alt="Community Event — reference photo" loading="lazy" data-caption="Community Event"></div>
+      <div class="masonry-item tall" data-cap="AAMTV Anniversary" data-aos="fade-up" data-aos-delay="350"><img src="https://picsum.photos/id/366/500/700" alt="AAMTV Anniversary — reference photo" loading="lazy" data-caption="AAMTV Anniversary"></div>
+      <div class="masonry-item" data-cap="Exclusive Interview" data-aos="fade-up" data-aos-delay="400"><img src="https://picsum.photos/id/431/500/400" alt="Exclusive Interview — reference photo" loading="lazy" data-caption="Exclusive Interview"></div>
+    </div>
+  </div>
+</section>
+
+<!-- Lightbox -->
+<div id="lightbox" class="lightbox">
+  <button id="lightboxClose" class="lightbox-close"><i class="fa-solid fa-xmark"></i></button>
+  <img id="lightboxImg" src="" alt="">
+  <p id="lightboxCaption"></p>
+</div>
+
+<!-- ============ ACHIEVEMENTS SECTION ============ -->
+<section id="achievements" class="section achievements-section">
+  <div class="container">
+    <p class="eyebrow text-center">Impact</p>
+    <h2 class="section-title text-center" data-aos="fade-up">Our Achievements</h2>
+    <div class="row g-4 text-center">
+      <div class="col-6 col-lg-3" data-aos="zoom-in">
+        <div class="counter-card">
+          <h3 class="counter" data-target="1000">0</h3><span class="counter-suffix">+</span>
+          <p>Videos</p>
+        </div>
+      </div>
+      <div class="col-6 col-lg-3" data-aos="zoom-in" data-aos-delay="100">
+        <div class="counter-card">
+          <h3 class="counter" data-target="500">0</h3><span class="counter-suffix">K+</span>
+          <p>Subscribers</p>
+        </div>
+      </div>
+      <div class="col-6 col-lg-3" data-aos="zoom-in" data-aos-delay="200">
+        <div class="counter-card">
+          <h3 class="counter" data-target="5">0</h3><span class="counter-suffix">M+</span>
+          <p>Views</p>
+        </div>
+      </div>
+      <div class="col-6 col-lg-3" data-aos="zoom-in" data-aos-delay="300">
+        <div class="counter-card">
+          <h3 class="counter" data-target="100">0</h3><span class="counter-suffix">+</span>
+          <p>Live Programs</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ YOUTUBE SECTION ============ -->
+<section id="youtube" class="section youtube-section">
+  <div class="container">
+    <div class="glass-card youtube-card" data-aos="fade-up">
+      <div class="row align-items-center g-4">
+        <div class="col-lg-7">
+          <div class="video-frame">
+            <!-- Sample embed — replace VIDEO_ID with your actual AAMTV upload or livestream ID -->
+            <iframe src="https://www.youtube.com/embed/jNQXAC9IVRw" title="AAMTV YouTube Channel — sample embed" allowfullscreen loading="lazy"></iframe>
+          </div>
+        </div>
+        <div class="col-lg-5">
+          <p class="eyebrow">Watch Us</p>
+          <h2 class="section-title">AAMTV on <span class="grad-text">YouTube</span></h2>
+          <p class="lead-text">Catch our live bulletins, exclusive interviews and ground reports —
+            all in one place. New videos every day.</p>
+          <a href="https://www.youtube.com/@AAMTVOdisha?sub_confirmation=1" target="_blank" rel="noopener" class="btn-glow btn-red btn-lg-glow"><i class="fa-brands fa-youtube"></i> Subscribe on YouTube</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FACEBOOK SECTION ============ -->
+<section id="facebook" class="section facebook-section">
+  <div class="container">
+    <div class="glass-card facebook-card" data-aos="fade-up">
+      <div class="row align-items-center g-4 flex-lg-row-reverse">
+        <div class="col-lg-7">
+          <div class="video-frame fb-frame">
+            <div class="fb-placeholder">
+              <i class="fa-brands fa-facebook"></i>
+              <p>AAMTV Odia Media Network — Facebook Page</p>
+            </div>
+          </div>
+        </div>
+        <div class="col-lg-5">
+          <p class="eyebrow">Follow Us</p>
+          <h2 class="section-title">AAMTV on <span class="grad-text">Facebook</span></h2>
+          <p class="lead-text">Get instant updates, live videos and breaking news alerts straight to
+            your feed.</p>
+          <a href="https://www.facebook.com/AAMTVOdisha" target="_blank" rel="noopener" class="btn-glow btn-blue btn-lg-glow"><i class="fa-brands fa-facebook"></i> Follow on Facebook</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ DOWNLOAD APP SECTION ============ -->
+<section id="app" class="section app-section">
+  <div class="container">
+    <div class="row align-items-center g-5">
+      <div class="col-lg-6 text-center" data-aos="fade-right">
+        <div class="phone-mockup">
+          <div class="phone-screen">
+            <div class="phone-status"><span>9:41</span><i class="fa-solid fa-wifi"></i></div>
+            <div class="phone-app-logo">AAM<span class="txt-green">TV</span></div>
+            <div class="phone-live-badge"><span class="live-dot"></span> LIVE NOW</div>
+            <div class="phone-card"></div>
+            <div class="phone-card"></div>
+            <div class="phone-card"></div>
+          </div>
+        </div>
+      </div>
+      <div class="col-lg-6" data-aos="fade-left">
+        <p class="eyebrow">Take Us With You</p>
+        <h2 class="section-title">Download The <span class="grad-text">AAMTV App</span></h2>
+        <p class="lead-text">Never miss a headline. Get push alerts, live streaming and offline
+          reading — all in the AAMTV Odia Media Network app.</p>
+        <div class="app-btns">
+          <a href="https://play.google.com/store/apps" target="_blank" rel="noopener" class="app-btn"><i class="fa-brands fa-google-play"></i><div><small>GET IT ON</small><span>Google Play</span></div></a>
+          <a href="#" class="app-btn"><i class="fa-solid fa-mobile-screen-button"></i><div><small>DIRECT</small><span>APK Download</span></div></a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CONTACT SECTION ============ -->
+<section id="contact" class="section contact-section">
+  <div class="container">
+    <p class="eyebrow text-center">Get In Touch</p>
+    <h2 class="section-title text-center" data-aos="fade-up">Contact AAMTV</h2>
+    <div class="glass-card contact-card" data-aos="fade-up">
+      <div class="row g-5">
+        <div class="col-lg-5">
+          <ul class="contact-info-list">
+            <li><i class="fa-solid fa-phone"></i><div><small>Phone</small><a href="tel:+919000000000"><span>+91 90000 00000</span></a></div></li>
+            <li><i class="fa-brands fa-whatsapp"></i><div><small>WhatsApp</small><a href="https://wa.me/919000000001" target="_blank" rel="noopener"><span>+91 90000 00001</span></a></div></li>
+            <li><i class="fa-solid fa-envelope"></i><div><small>Email</small><a href="mailto:info@aamtvodisha.com"><span>info@aamtvodisha.com</span></a></div></li>
+            <li><i class="fa-solid fa-location-dot"></i><div><small>Office Address</small><span>AAMTV Media House, Bhubaneswar, Odisha</span></div></li>
+            <li><i class="fa-solid fa-clock"></i><div><small>Working Hours</small><span>Mon – Sat, 9:00 AM – 8:00 PM</span></div></li>
+          </ul>
+          <a href="https://www.google.com/maps/search/Bhubaneswar+Odisha" target="_blank" rel="noopener" class="map-placeholder">
+            <i class="fa-solid fa-map-location-dot"></i>
+            <span>Open in Google Maps (sample link)</span>
+          </a>
+        </div>
+        <div class="col-lg-7">
+          <form id="contactForm" class="contact-form">
+            <div class="row g-3">
+              <div class="col-md-6">
+                <input type="text" class="form-control" placeholder="Your Name" required>
+              </div>
+              <div class="col-md-6">
+                <input type="tel" class="form-control" placeholder="Phone Number" required>
+              </div>
+              <div class="col-12">
+                <input type="email" class="form-control" placeholder="Email Address" required>
+              </div>
+              <div class="col-12">
+                <textarea class="form-control" rows="5" placeholder="Your Message" required></textarea>
+              </div>
+              <div class="col-12">
+                <button type="submit" class="btn-glow btn-red submit-btn">
+                  <span>Send Message</span> <i class="fa-solid fa-paper-plane"></i>
+                </button>
+                <p id="formStatus" class="form-status"></p>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ GROUP PHOTO SECTION ============ -->
+<section id="family" class="section family-section">
+  <div class="container text-center">
+    <h2 class="section-title" data-aos="fade-up">Our AAMTV Odia Media Network Family</h2>
+    <div class="group-photo-wrap" data-aos="fade-in" data-aos-duration="1400">
+      <img src="https://picsum.photos/id/1005/1400/600" alt="AAMTV Family Group Photo — reference sample" class="img-fluid rounded-4" loading="lazy">
+    </div>
+    <p class="family-tag" data-aos="fade-up" data-aos-delay="200">Together We Deliver Truth To Society.</p>
+  </div>
+</section>
+
+<!-- ============ FOOTER ============ -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="row g-4">
+      <div class="col-lg-4">
+        <a href="#home" class="footer-brand">
+          <img src="assets/images/logo.jpg" alt="AAMTV Logo">
+          <span>AAM<span class="txt-green">TV</span></span>
+        </a>
+        <p>Voice of Truth • Voice of Odisha. Odisha's trusted digital news network, broadcasting on
+          YouTube and Facebook every day.</p>
+        <div class="social-row">
+          <a href="https://www.facebook.com/AAMTVOdisha" target="_blank" rel="noopener"><i class="fa-brands fa-facebook-f"></i></a>
+          <a href="https://www.youtube.com/@AAMTVOdisha" target="_blank" rel="noopener"><i class="fa-brands fa-youtube"></i></a>
+          <a href="https://www.instagram.com/aamtvodisha" target="_blank" rel="noopener"><i class="fa-brands fa-instagram"></i></a>
+          <a href="mailto:info@aamtvodisha.com"><i class="fa-solid fa-envelope"></i></a>
+        </div>
+      </div>
+      <div class="col-lg-2 col-6">
+        <h6>Quick Links</h6>
+        <ul>
+          <li><a href="#about">About</a></li>
+          <li><a href="#team">Our Team</a></li>
+          <li><a href="#gallery">Gallery</a></li>
+          <li><a href="#contact">Contact</a></li>
+        </ul>
+      </div>
+      <div class="col-lg-2 col-6">
+        <h6>Legal</h6>
+        <ul>
+          <li><a href="#">Privacy Policy</a></li>
+          <li><a href="#">Terms of Use</a></li>
+        </ul>
+      </div>
+      <div class="col-lg-4">
+        <h6>Reach Us</h6>
+        <ul class="footer-contact">
+          <li><a href="tel:+919000000000"><i class="fa-solid fa-phone"></i> +91 90000 00000</a></li>
+          <li><a href="mailto:info@aamtvodisha.com"><i class="fa-solid fa-envelope"></i> info@aamtvodisha.com</a></li>
+        </ul>
+      </div>
+    </div>
+    <hr>
+    <div class="footer-bottom">
+      <p>© 2026 AAMTV Odia Media Network. All Rights Reserved.</p>
+    </div>
+  </div>
+</footer>
+
+<!-- ============ BACK TO TOP ============ -->
+<button id="backToTop"><i class="fa-solid fa-arrow-up"></i></button>
+
+<!-- Scripts -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://unpkg.com/aos@2.3.1/dist/aos.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
+<script src="script.js"></script>
+<script src="animations.js"></script>
+</body>
+</html>
