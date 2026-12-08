@@ -16,16 +16,32 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-// The seat (y = 0) sits 86% down the window so the companion perches on the title bar.
-const VIEW_H = 3.6, SEAT = 0.86;
+// Layout from the main process:
+//  tall    — body above the app window, legs hanging over the title bar; the window ends at the bar's bottom edge
+//  compact — no room above (maximized etc.): the whole companion fits inside the 46px title bar
+//  free    — detached, anywhere on screen
+let layout = (await neo.charLayout()) || { mode: 'tall', seatPx: null };
 const camera = new THREE.PerspectiveCamera(22, 1, 0.1, 50);
-const camDist = (VIEW_H / 2) / Math.tan(THREE.MathUtils.degToRad(11));
-const centerY = VIEW_H * SEAT - VIEW_H / 2; // y of the view centre relative to seat
-camera.position.set(0, centerY + 0.25, camDist); camera.lookAt(0, centerY, 0);
-
-function resize() {
+const camDist = 9.3;
+function updateCamera() {
   const w = innerWidth, h = innerHeight;
-  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  let viewH, centerY, tilt;
+  if (layout.mode === 'compact') { viewH = 2.55; centerY = 1.05; tilt = 0; }
+  else {
+    const upp = 3.6 / (300 * (S.size || 1));           // world units per CSS pixel
+    viewH = h * upp;
+    const seatPx = layout.seatPx != null ? layout.seatPx : h * 0.86; // seat line, px from the top
+    centerY = seatPx * upp - viewH / 2;
+    tilt = 0.25;
+  }
+  camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan((viewH / 2) / camDist));
+  camera.aspect = w / h;
+  camera.position.set(0, centerY + tilt, camDist); camera.lookAt(0, centerY, 0);
+  camera.updateProjectionMatrix();
+  document.body.classList.toggle('compact', layout.mode === 'compact');
+}
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false); updateCamera();
 }
 addEventListener('resize', resize); resize();
 
@@ -353,6 +369,7 @@ function updateParticles(dt) {
 const bubble = document.getElementById('bubble'); let bubbleT;
 function say(text, ms = 3800) {
   if (!S.speech || !text) return;
+  if (layout.mode === 'compact') { neo.charBubble(text); talkUntil = performance.now() + Math.min(ms, 1800); return; }
   bubble.textContent = text; bubble.classList.add('show');
   clearTimeout(bubbleT); bubbleT = setTimeout(() => bubble.classList.remove('show'), ms);
   talkUntil = performance.now() + Math.min(ms, 1800);
@@ -504,12 +521,13 @@ addEventListener('mouseup', () => {
 addEventListener('dblclick', () => setAction('slash'));
 
 // ---------------- IPC ----------------
-neo.on('char-settings', c => { const rebuild = JSON.stringify({ ...c, size: 0, xPercent: 0, attach: 0 }) !== JSON.stringify({ ...S, size: 0, xPercent: 0, attach: 0 }); S = c; if (rebuild) apply(); });
+neo.on('char-settings', c => { const rebuild = JSON.stringify({ ...c, size: 0, xPercent: 0, attach: 0 }) !== JSON.stringify({ ...S, size: 0, xPercent: 0, attach: 0 }); S = c; updateCamera(); if (rebuild) apply(); });
 neo.on('audio', f => { audio.energy = audio.energy * 0.7 + f.energy * 0.3; if (f.beat) audio.beat = true; });
 neo.on('player', p => { const was = playing; playing = !p.paused; if (!playing && was) pausedSince = performance.now(); if (playing) sleeping = false; });
 neo.on('say', t => say(t));
 neo.on('action', a => setAction(a));
 neo.on('cursor', c => { cursor = c; });
+neo.on('layout', l => { layout = l; bubble.classList.remove('show'); resize(); });
 
 let lastModelKey = null;
 function apply() {

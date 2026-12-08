@@ -1,7 +1,7 @@
 {
   "name": "neotube-x",
   "productName": "NeoTube X",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Futuristic YouTube desktop app with a 3D anime companion, live piano note detection, audio FX and more.",
   "main": "main.js",
   "author": "NeoTube X",
@@ -13,6 +13,7 @@
     "dist:linux": "electron-builder --linux AppImage"
   },
   "dependencies": {
+    "qrcode": "^1.5.4",
     "three": "0.170.0"
   },
   "devDependencies": {

@@ -15,17 +15,20 @@ const DEFAULTS = {
   focus: { shorts: false, comments: false, sidebar: false },
   fx: { enabled: true, preset: 'flat', bands: [0, 0, 0, 0, 0], boost: 100 },
   character: {
-    enabled: true, preset: 'kaito', size: 1, xPercent: 82, attach: true,
+    enabled: true, preset: 'kaito', size: 1, xPercent: null, attach: true,
     hair: '#1b2a6b', eyes: '#2ad4ff', skin: '#ffe0cc', outfit: '#1d3b5a', outfit2: '#7fd6ff',
     pattern: 'wave', hairStyle: 'spiky', blade: '#3fb8ff', accessory: 'mask', element: 'water',
     animSpeed: 1, reactMusic: true, speech: true, followCursor: true, customModel: null
   },
   piano: { labels: 'both', range: 61, sensitivity: 55, instrument: 'grand', volume: 70, echo: false, keyNames: {} },
   api: { key: '', region: 'IN', search: true },
+  remote: { enabled: false, token: '' },
   sponsor: { enabled: true, auto: true, markers: true, categories: ['sponsor', 'selfpromo', 'interaction'] }
 };
 
 let settings = loadSettings();
+// v1.2: the companion now lives on its own "perch" spot in the title bar by default
+if (!settings.v12) { settings.v12 = true; settings.character.xPercent = null; }
 let mainWin = null, charWin = null, tray = null;
 let charFree = null; // position when detached {x,y}
 let quitting = false;
@@ -122,23 +125,41 @@ function showCharIfEnabled() {
   if (!charWin || charWin.isDestroyed()) { createCharacter(); return; }
   if (mainWin && mainWin.isVisible() && !mainWin.isMinimized()) { placeCharacter(); charWin.showInactive(); charWin.setAlwaysOnTop(true, 'floating'); }
 }
+const TB_H = 46;       // title bar height (CSS px)
+let perch = null;     // { x, w } of the empty perch spot in the title bar, reported by the renderer
+let charLayout = null;
 function placeCharacter() {
   if (!charWin || charWin.isDestroyed() || !mainWin) return;
   const { w, h } = charSize();
   const c = settings.character;
-  let x, y;
+  let x, y, ww = w, hh = h, layout;
   if (c.attach || !charFree) {
     const mb = mainWin.getBounds();
-    const pct = Math.max(0, Math.min(100, c.xPercent ?? 80)) / 100;
-    x = Math.round(mb.x + 12 + (mb.width - w - 24) * pct);
-    // Character "sits" on the title bar: the seat line is ~82% down the overlay window,
-    // aligned with the middle of the 46px title bar.
-    y = Math.round(mb.y + 26 - h * 0.86);
     const wa = screen.getDisplayMatching(mb).workArea;
-    if (y < wa.y) y = wa.y; // maximized at top of screen: stay visible
-  } else { x = charFree.x; y = charFree.y; }
-  charWin.setBounds({ x, y, width: w, height: h });
+    // Tall mode: the companion's body is above the window and its legs hang over the title bar.
+    // The overlay window ends exactly at the bottom of the title bar, so nothing ever covers the page.
+    // When there is no room above (maximized / window at the top of the screen / mini player),
+    // it switches to compact mode and sits fully inside the title bar.
+    const room = mb.y - wa.y;
+    const compact = mainWin.isMaximized() || mainWin.isFullScreen() || settings.mini || room < h - TB_H;
+    if (compact) { ww = 80; hh = TB_H; }
+    const usePerch = c.xPercent == null && perch && !settings.mini;
+    if (usePerch) x = Math.round(mb.x + perch.x + perch.w / 2 - ww / 2);
+    else {
+      const pct = Math.max(0, Math.min(100, c.xPercent ?? 20)) / 100;
+      x = Math.round(mb.x + 12 + (mb.width - ww - 24) * pct);
+    }
+    y = mb.y + TB_H - hh;
+    layout = { mode: compact ? 'compact' : 'tall', seatPx: compact ? null : hh - TB_H + 3, tb: TB_H };
+  } else { x = charFree.x; y = charFree.y; layout = { mode: 'free' }; }
+  charWin.setBounds({ x, y, width: ww, height: hh });
+  const key = JSON.stringify(layout);
+  if (key !== charLayout) { charLayout = key; sendChar('layout', layout); }
 }
+ipcMain.on('perch', (_e, p) => { perch = p; placeCharacter(); });
+ipcMain.handle('char-layout', () => charLayout ? JSON.parse(charLayout) : null);
+// In compact mode there is no room for the speech bubble: the main window shows it under the bar
+ipcMain.on('char-bubble', (_e, text) => send('char-bubble', text));
 
 // ---------------- IPC ----------------
 function send(ch, data) { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send(ch, data); }
@@ -151,6 +172,7 @@ ipcMain.handle('settings:set', (_e, patch) => {
   saveSettings();
   if (patch && patch.character) {
     if (patch.character.attach) charFree = null;
+    else if (patch.character.attach === false && charWin && !charWin.isDestroyed() && !charFree) { const b = charWin.getBounds(); const { h } = charSize(); charFree = { x: b.x, y: Math.max(0, b.y + b.height - h - 40) }; }
     if (charWin && !charWin.isDestroyed() && patch.character.size !== undefined) placeCharacter();
     showCharIfEnabled();
     placeCharacter();
@@ -207,7 +229,7 @@ ipcMain.on('char-drag', (_e, d) => {
   if (d === 'end') {
     if (dragStart && dragStart.moved && settings.character.attach && mainWin) {
       // Dragging along the bar: update the x position instead of detaching
-      const mb = mainWin.getBounds(); const b = charWin.getBounds(); const { w } = charSize();
+      const mb = mainWin.getBounds(); const b = charWin.getBounds(); const w = b.width;
       const pct = Math.round(((b.x - mb.x - 12) / Math.max(1, mb.width - w - 24)) * 100);
       settings.character.xPercent = Math.max(0, Math.min(100, pct)); saveSettings();
       send('char-settings-changed', settings.character); placeCharacter();
@@ -219,7 +241,7 @@ ipcMain.on('char-drag', (_e, d) => {
   const { w, h } = charSize();
   if (settings.character.attach) {
     const cur = charWin.getBounds();
-    charWin.setBounds({ x: p.x - dragStart.dx, y: cur.y, width: w, height: h });
+    charWin.setBounds({ x: p.x - dragStart.dx, y: cur.y, width: cur.width, height: cur.height });
   } else {
     charFree = { x: p.x - dragStart.dx, y: p.y - dragStart.dy };
     charWin.setBounds({ ...charFree, width: w, height: h });
@@ -300,6 +322,97 @@ ipcMain.handle('songs:save', (_e, song) => {
 });
 ipcMain.handle('songs:delete', (_e, id) => writeSongs(readSongs().filter(x => x.id !== id)));
 
+// ---------------- Phone remote (LAN web app) ----------------
+const http = require('http');
+const os = require('os');
+let remoteServer = null, remotePort = 0, remoteClients = new Set(), remoteState = {};
+const REMOTE_CMDS = new Set(['toggle', 'play', 'pause', 'next', 'prev', 'seek', 'seekAbs', 'rate', 'volume', 'search', 'open', 'char', 'note', 'mini', 'piano', 'shot', 'say']);
+function lanIPs() {
+  const out = [];
+  for (const [name, list] of Object.entries(os.networkInterfaces())) for (const a of list || []) {
+    if (a.family === 'IPv4' && !a.internal && !/^169\.254\./.test(a.address)) out.push({ name, address: a.address });
+  }
+  const rank = ip => /^192\.168\./.test(ip) ? 0 : /^10\./.test(ip) ? 1 : /^172\.(1[6-9]|2\d|3[01])\./.test(ip) ? 2 : 3;
+  return out.sort((a, b) => rank(a.address) - rank(b.address));
+}
+function remoteInfo() {
+  if (!remoteServer) return { enabled: false };
+  const ips = lanIPs();
+  const urls = ips.map(i => `http://${i.address}:${remotePort}/?k=${settings.remote.token}`);
+  return { enabled: true, port: remotePort, urls, clients: remoteClients.size };
+}
+async function remoteInfoWithQR() {
+  const info = remoteInfo();
+  if (info.enabled && info.urls[0]) { try { info.qr = await require('qrcode').toDataURL(info.urls[0], { margin: 1, width: 260, color: { dark: '#05070f', light: '#ffffff' } }); } catch {} }
+  return info;
+}
+function startRemote() {
+  if (remoteServer) return Promise.resolve(remoteInfo());
+  if (!settings.remote.token) { settings.remote.token = crypto.randomBytes(12).toString('hex'); saveSettings(); }
+  const page = fs.readFileSync(path.join(__dirname, 'src', 'remote.html'));
+  remoteServer = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    const okToken = u.searchParams.get('k') === settings.remote.token;
+    if (!okToken) { res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end('NeoTube X: scan the QR code shown in the app (Settings → Mobile).'); }
+    if (req.method === 'GET' && u.pathname === '/') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(page);
+    }
+    if (req.method === 'GET' && u.pathname === '/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(`data: ${JSON.stringify({ type: 'state', ...remoteState, accent: settings.accent })}\n\n`);
+      remoteClients.add(res); send('remote-clients', remoteClients.size);
+      if (remoteClients.size === 1) sendChar('say', '📱 Phone connected!');
+      const ping = setInterval(() => res.write(': ping\n\n'), 15000);
+      req.on('close', () => { clearInterval(ping); remoteClients.delete(res); send('remote-clients', remoteClients.size); });
+      return;
+    }
+    if (req.method === 'POST' && u.pathname === '/cmd') {
+      let body = '';
+      req.on('data', d => { body += d; if (body.length > 4096) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const c = JSON.parse(body);
+          if (!c || !REMOTE_CMDS.has(c.type)) throw new Error('bad command');
+          if (c.type === 'mini') toggleMini();
+          else send('remote-cmd', c);
+          res.writeHead(204); res.end();
+        } catch { res.writeHead(400); res.end(); }
+      });
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
+  return new Promise(resolve => {
+    const tryPort = port => {
+      remoteServer.once('error', err => { if (port < 47810) tryPort(port + 1); else { remoteServer = null; resolve({ enabled: false, error: err.message }); } });
+      remoteServer.listen(port, '0.0.0.0', () => { remotePort = port; resolve(remoteInfo()); });
+    };
+    tryPort(47800);
+  });
+}
+function stopRemote() {
+  if (!remoteServer) return;
+  for (const r of remoteClients) r.end();
+  remoteClients.clear(); remoteServer.close(); remoteServer = null;
+}
+ipcMain.handle('remote:set', async (_e, on) => {
+  settings.remote.enabled = !!on; saveSettings();
+  if (on) await startRemote(); else stopRemote();
+  return remoteInfoWithQR();
+});
+ipcMain.handle('remote:info', () => remoteInfoWithQR());
+ipcMain.handle('remote:new-link', async () => {
+  settings.remote.token = crypto.randomBytes(12).toString('hex'); saveSettings();
+  for (const r of remoteClients) r.end(); remoteClients.clear();
+  return remoteInfoWithQR();
+});
+ipcMain.on('remote-state', (_e, st) => {
+  remoteState = st;
+  if (!remoteClients.size) return;
+  const msg = `data: ${JSON.stringify({ type: 'state', ...st, accent: settings.accent })}\n\n`;
+  for (const r of remoteClients) r.write(msg);
+});
+
 ipcMain.handle('webview-preload', () => 'file://' + path.join(__dirname, 'webview-preload.js').replace(/\\/g, '/'));
 
 // ---------------- Tray + shortcuts ----------------
@@ -341,8 +454,9 @@ else {
     createCharacter();
     createTray();
     registerShortcuts();
+    if (settings.remote.enabled) startRemote();
   });
 }
 app.on('before-quit', () => { quitting = true; });
-app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('will-quit', () => { globalShortcut.unregisterAll(); stopRemote(); });
 app.on('window-all-closed', () => app.quit());

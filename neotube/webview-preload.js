@@ -255,6 +255,8 @@ ipcRenderer.on('cmd', (_e, c) => {
     case 'prev': { const b = document.querySelector('.ytp-prev-button'); if (b && getComputedStyle(b).display !== 'none') b.click(); else history.back(); break; }
     case 'seek': if (v) v.currentTime = Math.max(0, v.currentTime + c.delta); break;
     case 'rate': if (v) v.playbackRate = c.value; break;
+    case 'volume': if (v) { v.volume = c.value; v.muted = c.value === 0; } break;
+    case 'seekAbs': if (v) v.currentTime = Math.min(c.value, (v.duration || c.value)); break;
     case 'shot': screenshot(); break;
     case 'fx': fx = { ...fx, ...c.value }; applyFx(); break;
     case 'sens': sensitivity = c.value; break;

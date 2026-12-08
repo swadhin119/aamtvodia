@@ -7,7 +7,8 @@ A futuristic YouTube desktop app for PC with a **3D anime companion** that sits 
 ## Features
 
 ### 🥷 3D anime companion (sits on the title bar)
-- An original chibi swordsman/swordswoman rendered in 3D with toon (cel) shading. It sits on the window's title bar and follows the window when you move it.
+- An original chibi swordsman/swordswoman rendered in 3D with toon (cel) shading. It sits on its own glowing **seat in the title bar** and follows the window when you move it.
+- It stays **only on the title bar**, never on the page. When there is room above the window, its body is above the window and its legs hang over the bar. When the window is maximized (no room above), it shrinks to fit inside the bar.
 - **6 presets:** Kaito (Water), Akane (Flame), Raiko (Thunder), Yuki (Mist), Hana (Sakura), Kurogane (Oni hunter).
 - **Customise:** size (0.5×–2.5×), position on the bar, hair / eye / skin / outfit / haori / blade colours, haori pattern (waves, flames, checkers, hex, sakura, lightning), hair style (spiky, flame-up, long, twin tails, bob), accessory (fox mask, headband, ribbon, cat ears, oni horns), sword element, animation speed.
 - **Alive:** blinks, breathes, follows the mouse cursor, swings its legs, and nods and dances to the music's beat. Click it for a sword skill with elemental particles. It shows speech bubbles, and it falls asleep (Zzz) when the video stays paused for a while.
@@ -24,6 +25,13 @@ A futuristic YouTube desktop app for PC with a **3D anime companion** that sits 
 - **Tuner:** frequency in Hz and how many cents the note is sharp or flat.
 - **Falling-note roll** and a **note sheet**. "Copy notes" copies the melody as text, e.g. `C4(Z) E4(C) G4(B)`.
 - **Play-along:** play on the PC keyboard or with the mouse (Grand, E-Piano, Neon synth, Organ). You score points when your note matches the song.
+
+### 📱 Phone remote (control the PC app from your mobile)
+- Settings → **Mobile** (or the 📱 button in the title bar) → turn on **Allow phone remote** → scan the QR code with your phone camera. The phone must be on the same Wi-Fi as the PC, and you don't need to install anything on it.
+- From the phone: play/pause, previous/next, ±10 s, drag to seek, volume, speed, search and play on the PC, mini player, screenshot.
+- A **touch piano** (2 octaves, multi-touch) that plays on the PC's PianoSense. It also counts in 🎓 Learn mode.
+- **Companion** actions (sword, wave, dance…) and "make it say something".
+- The link contains a secret key. "New link" disconnects old phones. The first time, Windows may ask for network permission: choose **Private networks**.
 
 ### 🎼 Songs on the piano — play them without the video
 - **🎹 Echo:** the built-in piano plays along with whatever the YouTube song plays.

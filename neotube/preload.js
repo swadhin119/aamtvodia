@@ -26,5 +26,14 @@ contextBridge.exposeInMainWorld('neo', {
     save: (song) => ipcRenderer.invoke('songs:save', song),
     remove: (id) => ipcRenderer.invoke('songs:delete', id)
   },
+  perch: (p) => ipcRenderer.send('perch', p),
+  charLayout: () => ipcRenderer.invoke('char-layout'),
+  charBubble: (t) => ipcRenderer.send('char-bubble', t),
+  remote: {
+    set: (on) => ipcRenderer.invoke('remote:set', on),
+    info: () => ipcRenderer.invoke('remote:info'),
+    newLink: () => ipcRenderer.invoke('remote:new-link'),
+    state: (st) => ipcRenderer.send('remote-state', st)
+  },
   on
 });

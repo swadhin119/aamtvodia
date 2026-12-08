@@ -21,6 +21,7 @@
     <button class="tb" data-nav="forward" title="Forward (Alt+→)"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
     <button class="tb" data-nav="reload" title="Reload (F5)"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
   </nav>
+  <div id="perch" title="Companion's seat — drag the character to move it"></div>
   <form id="search" autocomplete="off">
     <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
     <input id="q" placeholder="Search YouTube or paste a link…   (Ctrl+K)" spellcheck="false">
@@ -32,6 +33,7 @@
     <button class="tb" id="btn-fx" title="Audio FX / Equalizer"><svg viewBox="0 0 24 24"><path d="M5 4v16M12 4v16M19 4v16"/><circle cx="5" cy="14" r="2"/><circle cx="12" cy="8" r="2"/><circle cx="19" cy="15" r="2"/></svg></button>
     <button class="tb" id="btn-char" title="3D companion"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/><path d="M8 4l-2-2M16 4l2-2"/></svg></button>
     <button class="tb" id="btn-shot" title="Save video frame (Ctrl+Shift+S)"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
+ <button class="tb" id="btn-mobile" title="Phone remote — control from your mobile"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg></button>
     <button class="tb" id="btn-settings" title="Settings & themes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></button>
     <span class="sep"></span>
     <button class="tb" id="btn-pin" title="Always on top"><svg viewBox="0 0 24 24"><path d="M9 3h6l-1 6 4 4H6l4-4zM12 13v8"/></svg></button>
@@ -82,6 +84,7 @@
         <button data-tab="focus">Focus</button>
         <button data-tab="sb">SponsorBlock</button>
         <button data-tab="api">API</button>
+        <button data-tab="mobile">Mobile</button>
         <button data-tab="keys">Keys</button>
       </div>
       <button class="x" id="panel-close">✕</button>
@@ -97,6 +100,9 @@
         <div class="grid2">
           <label class="field"><span>Size <em id="c-size-v"></em></span><input type="range" id="c-size" min="0.5" max="2.5" step="0.05"></label>
           <label class="field"><span>Position on bar <em id="c-x-v"></em></span><input type="range" id="c-x" min="0" max="100" step="1"></label>
+        </div>
+        <div class="btn-row" style="margin:-6px 0 12px"><button class="chip" id="c-perch">📍 Back to its seat (perch)</button></div>
+        <div>
         </div>
         <label class="row switch"><span>Sit on the title bar <small>(off = drag anywhere on screen)</small></span><input type="checkbox" id="c-attach"><i></i></label>
         <div class="grid3">
@@ -207,6 +213,20 @@
         <p class="hint">Quota: about 100 searches/day on the free tier (trending is cheap). The key is stored only on this PC.</p>
       </div>
 
+      <!-- Mobile remote -->
+      <div class="tab hidden" data-tab="mobile">
+        <p class="hint">Control NeoTube X from your phone: play/pause, next, seek, volume, speed, search &amp; play on the PC, companion actions and a touch piano that plays on the PC. Phone and PC must be on the <b>same Wi-Fi</b>. Nothing to install on the phone.</p>
+        <label class="row switch"><span>Allow phone remote</span><input type="checkbox" id="m-enabled"><i></i></label>
+        <div id="m-box" class="hidden">
+          <div class="qr-wrap"><img id="m-qr" alt="QR code"><div class="qr-scan">Scan with your phone camera</div></div>
+          <div class="field"><span>Or open this link on the phone</span><div id="m-urls" class="m-urls"></div></div>
+          <div class="hint" id="m-clients">No phone connected yet.</div>
+          <div class="btn-row"><button class="btn ghost" id="m-new">🔄 New link (disconnect old phones)</button></div>
+          <p class="hint">Windows may ask to allow NeoTube X on the network the first time — choose <b>Private networks</b>. The link contains a secret key; only people with it can control the app.</p>
+        </div>
+        <div class="hint" id="m-err"></div>
+      </div>
+
       <!-- Keys -->
       <div class="tab hidden" data-tab="keys">
         <table class="keys">
@@ -271,6 +291,7 @@
 </section>
 
 <div id="toast"></div>
+<div id="char-bubble"></div>
 
 <script src="piano.js"></script>
 <script src="app.js"></script>

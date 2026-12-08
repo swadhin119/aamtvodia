@@ -50,7 +50,7 @@
   $('#btn-mini').onclick = () => neo.win('mini');
   $('#btn-pin').onclick = () => neo.win('pin');
   neo.on('pin-state', v => { $('#btn-pin').classList.toggle('on', v); toast(v ? 'Pinned on top' : 'Unpinned'); });
-  neo.on('mini-state', v => { document.body.classList.toggle('mini', v); $('#btn-mini').classList.toggle('on', v); });
+  neo.on('mini-state', v => { document.body.classList.toggle('mini', v); $('#btn-mini').classList.toggle('on', v); setTimeout(() => updatePerch(), 50); });
   document.body.classList.toggle('mini', !!S.mini);
 
   // ---------------- player state / media ----------------
@@ -65,6 +65,8 @@
         const prevTitle = player.title, prevPaused = player.paused;
         player = d; $('#speed-pill').textContent = (d.rate || 1).toFixed(2) + '×';
         neo.playerState({ paused: d.paused, title: d.title });
+        const vid = (/[?&]v=([\w-]{11})/.exec(d.url) || /\/(?:shorts|live)\/([\w-]{11})/.exec(d.url) || [])[1] || null;
+        neo.remote.state({ paused: d.paused, title: d.title, time: d.time, duration: d.duration, rate: d.rate, volume: d.volume, videoId: vid, piano: piano.open, mini: document.body.classList.contains('mini') });
         if (d.title && d.title !== prevTitle && !d.paused && /watch/.test(d.url)) neo.charSay(pick(['Now playing: ', 'Ooh, ', 'Let\'s go! ']) + d.title.slice(0, 46));
         if (prevPaused !== d.paused) neo.charAction(d.paused ? 'idle' : 'listen');
         break;
@@ -142,6 +144,7 @@
   $('#btn-char').onclick = () => openPanel('char');
   $('#btn-fx').onclick = () => openPanel('fx');
   $('#btn-settings').onclick = () => openPanel('look');
+  $('#btn-mobile').onclick = () => openPanel('mobile');
 
   // ---------------- companion controls ----------------
   const PRESETS = {
@@ -167,8 +170,9 @@
   };
   function fillChar() {
     const c = S.character;
-    for (const [k, [sel, prop]] of Object.entries(C)) $(sel)[prop] = c[k];
-    $('#c-size-v').textContent = (+c.size).toFixed(2) + '×'; $('#c-x-v').textContent = Math.round(c.xPercent) + '%'; $('#c-anim-v').textContent = (+c.animSpeed).toFixed(2) + '×';
+    for (const [k, [sel, prop]] of Object.entries(C)) if (c[k] != null) $(sel)[prop] = c[k];
+    $('#c-size-v').textContent = (+c.size).toFixed(2) + '×'; $('#c-x-v').textContent = c.xPercent == null ? 'seat' : Math.round(c.xPercent) + '%';
+    updatePerch(); $('#c-anim-v').textContent = (+c.animSpeed).toFixed(2) + '×';
     $$('.preset').forEach(b => b.classList.toggle('on', b.dataset.id === c.preset && !c.customModel));
     $('#c-model-name').textContent = c.customModel ? 'Using: ' + c.customModel.split(/[\\/]/).pop() : 'Built-in procedural anime model';
   }
@@ -186,6 +190,25 @@
   $('#c-model-clear').onclick = async () => { await save({ character: { customModel: null } }); fillChar(); };
   $('#c-reset').onclick = async () => { S = await neo.resetCharacter(); fillChar(); };
   neo.on('char-settings-changed', c => { S.character = c; fillChar(); });
+  $('#c-perch').onclick = async () => { await save({ character: { xPercent: null, attach: true } }); fillChar(); };
+  // The perch is an empty, glowing seat in the title bar reserved for the companion,
+  // so it never sits on buttons and never covers the YouTube page.
+  function updatePerch() {
+    const c = S.character;
+    document.body.classList.toggle('no-perch', !c.enabled || !c.attach || c.xPercent != null || document.body.classList.contains('mini'));
+    const r = $('#perch').getBoundingClientRect();
+    neo.perch(r.width ? { x: Math.round(r.left), w: Math.round(r.width) } : null);
+  }
+  new ResizeObserver(updatePerch).observe($('#titlebar'));
+  let cbT;
+  neo.on('char-bubble', text => {
+    const b = $('#char-bubble'); b.textContent = text;
+    const c = S.character, pr = $('#perch').getBoundingClientRect();
+    const cx = pr.width && c.xPercent == null ? pr.left + pr.width / 2 : 12 + 35 + (innerWidth - 70 - 24) * ((c.xPercent ?? 20) / 100);
+    const left = Math.max(8, Math.min(innerWidth - 270, cx - 24));
+    b.style.left = left + 'px'; b.style.setProperty('--tail', Math.max(10, cx - left - 5) + 'px');
+    b.classList.add('show'); clearTimeout(cbT); cbT = setTimeout(() => b.classList.remove('show'), 3600);
+  });
   fillChar();
 
   // ---------------- audio FX ----------------
@@ -342,6 +365,39 @@
   // Dock "Hot" uses the API grid when a key is set
   const hotBtn = $('#dock [data-go$="trending"]');
   if (hotBtn) hotBtn.onclick = () => S.api.key ? apiChart('TRENDING') : yt.loadURL(hotBtn.dataset.go);
+
+  // ---------------- phone remote ----------------
+  async function showRemote(info) {
+    $('#m-enabled').checked = !!info.enabled; $('#m-box').classList.toggle('hidden', !info.enabled);
+    $('#btn-mobile').classList.toggle('live', !!info.enabled);
+    $('#m-err').textContent = info.error ? '⚠ ' + info.error : (info.enabled && !info.urls.length ? '⚠ No Wi-Fi/LAN connection found on this PC.' : '');
+    if (!info.enabled) return;
+    if (info.qr) $('#m-qr').src = info.qr;
+    $('#m-urls').replaceChildren(...info.urls.map(u => { const c = document.createElement('code'); c.textContent = u; c.title = 'Click to copy'; c.onclick = () => navigator.clipboard.writeText(u).then(() => toast('Link copied')); return c; }));
+    showClients(info.clients);
+  }
+  const showClients = n => { $('#m-clients').textContent = n ? `📱 ${n} phone${n > 1 ? 's' : ''} connected` : 'No phone connected yet.'; $('#btn-mobile').title = n ? `Phone remote — ${n} connected` : 'Phone remote — control from your mobile'; };
+  $('#m-enabled').onchange = async e => showRemote(await neo.remote.set(e.target.checked));
+  $('#m-new').onclick = async () => { showRemote(await neo.remote.newLink()); toast('New link created — scan the new QR code'); };
+  neo.on('remote-clients', n => { showClients(n); if (n) toast('📱 Phone connected'); });
+  neo.remote.info().then(showRemote);
+  const OK_URL = /^https:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//i;
+  neo.on('remote-cmd', c => {
+    switch (c.type) {
+      case 'toggle': case 'play': case 'pause': case 'next': case 'prev': case 'shot': cmd(c.type); break;
+      case 'seek': cmd('seek', { delta: Math.max(-600, Math.min(600, +c.delta || 0)) }); break;
+      case 'seekAbs': cmd('seekAbs', { value: Math.max(0, +c.value || 0) }); break;
+      case 'rate': cmd('rate', { value: Math.max(0.25, Math.min(4, +c.value || 1)) }); player.rate = +c.value; break;
+      case 'volume': cmd('volume', { value: Math.max(0, Math.min(1, +c.value)) }); break;
+      case 'search': { const q = String(c.q || '').slice(0, 200).trim(); if (!q) break;
+        if (OK_URL.test(q)) yt.loadURL(q); else if (S.api.key && S.api.search) apiSearch(q); else yt.loadURL('https://www.youtube.com/results?search_query=' + encodeURIComponent(q)); break; }
+      case 'open': if (OK_URL.test(String(c.url || ''))) { $('#explore').classList.add('hidden'); yt.loadURL(c.url); } break;
+      case 'char': if (['slash', 'wave', 'dance', 'sleep', 'cheer', 'turn'].includes(c.value)) neo.charAction(c.value); break;
+      case 'say': neo.charSay(String(c.text || '').slice(0, 80)); break;
+      case 'piano': togglePiano(!!c.value); break;
+      case 'note': { const m = Math.round(+c.m); if (m >= 21 && m <= 108) { if (c.on) piano.noteOn(m); else piano.noteOff(m); } break; }
+    }
+  });
 
   // ---------------- focus + sleep timer ----------------
   ['shorts', 'comments', 'sidebar'].forEach(k => {
