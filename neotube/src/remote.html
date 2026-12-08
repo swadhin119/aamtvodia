@@ -57,6 +57,27 @@
   .hint { color: var(--muted); font-size: 12px; line-height: 1.5; }
   #off { position: fixed; inset: 0; z-index: 9; display: none; place-content: center; text-align: center; gap: 10px; background: rgba(5, 7, 15, .9); padding: 30px; }
   #off.show { display: grid; }
+  .tut-now { text-align: center; padding: 18px 10px; position: relative; overflow: hidden; }
+  .tut-now::before { content: ""; position: absolute; inset: -40%; background: conic-gradient(from 0deg, transparent, color-mix(in srgb, var(--a) 25%, transparent), transparent 30%); animation: spin 6s linear infinite; opacity: calc(.3 + var(--pulse, 0)); }
+  .tut-now > * { position: relative; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .tut-press { font-size: 56px; font-weight: 900; line-height: 1.05; min-height: 62px; color: #fff; text-shadow: 0 0 22px var(--a), 0 0 40px var(--b); word-break: break-word; }
+  .tut-press.pop { animation: pop .35s cubic-bezier(.2, 1.6, .4, 1); }
+  @keyframes pop { from { transform: scale(.6); opacity: .3; } }
+  .tut-name { color: var(--b); font-weight: 700; letter-spacing: 1px; margin-top: 4px; min-height: 20px; }
+  .tut-meta { display: flex; justify-content: space-between; font: 12px ui-monospace, Consolas, monospace; color: var(--muted); margin-top: 10px; }
+  .tut-meta b { color: var(--a); }
+  .wk.tgt, .bk.tgt { background: linear-gradient(#fff, color-mix(in srgb, var(--b) 70%, #fff)); color: #05070f; box-shadow: 0 0 22px var(--b); animation: tgt 0.8s ease-in-out infinite alternate; }
+  @keyframes tgt { to { box-shadow: 0 0 6px var(--b); } }
+  .wk.live, .bk.live { outline: 2px solid var(--a); outline-offset: -2px; }
+  .songs { display: flex; flex-direction: column; gap: 8px; }
+  .song { display: flex; align-items: center; gap: 8px; padding: 10px; border-radius: 14px; border: 1px solid var(--line); background: rgba(255,255,255,.03); }
+  .song div { flex: 1; min-width: 0; } .song b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .song small { color: var(--muted); }
+  .song button { padding: 8px 10px; font-size: 12px; }
+  .toggle { display: flex; align-items: center; justify-content: space-between; }
+  .sw { width: 52px; height: 30px; border-radius: 30px; position: relative; padding: 0; } .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--muted); transition: .2s; }
+  .sw.on { background: linear-gradient(135deg, var(--a), var(--b)); border-color: transparent; } .sw.on::after { left: 25px; background: #fff; }
+  #pg-tut .piano { height: 150px; }
 </style>
 </head>
 <body>
@@ -112,6 +133,37 @@
     </div>
   </section>
 
+  <!-- TUTORIAL -->
+  <section class="page" id="pg-tut">
+    <div class="card">
+      <div class="lbl">🎓 Piano tutorial on PC</div>
+      <form class="search" id="tform"><input id="tq" placeholder="Paste a YouTube link or song name…" enterkeyhint="go" autocomplete="off"><button>Learn</button></form>
+      <p class="hint" style="margin:8px 2px 0">Paste a song link → it opens on the PC with the piano. Keys light up showing exactly what to press — here and on the PC.</p>
+      <div class="chips" style="margin-top:10px">
+        <button data-tq="Tum Hi Ho">Tum Hi Ho</button><button data-tq="Kimi no Na wa Sparkle">Sparkle</button><button data-tq="Interstellar theme">Interstellar</button><button data-tq="Gurenge Demon Slayer opening">Gurenge</button>
+      </div>
+    </div>
+    <div class="card tut-now" id="tnow">
+      <div class="lbl" id="tmode">Waiting for a song…</div>
+      <div class="tut-press" id="tpress">🎹</div>
+      <div class="tut-name" id="tname"></div>
+      <div class="tut-meta"><span>Combo <b id="tcombo">0</b></span><span id="tsong"></span><span>Score <b id="tscore">0</b></span></div>
+    </div>
+    <div class="card">
+      <div class="row" style="margin-bottom:10px">
+        <button id="toctd">◀</button><div style="text-align:center;flex:3"><b id="toctl">C4–B5</b><div class="hint">glowing = press now · play here too</div></div><button id="toctu">▶</button>
+      </div>
+      <div class="piano" id="tpiano"></div>
+    </div>
+    <div class="card">
+      <div class="toggle"><div><b>✨ Easy mode</b><div class="hint">Only the main melody, bigger keys, slower</div></div><button class="sw on" id="teasy" aria-label="Easy mode"></button></div>
+    </div>
+    <div class="card">
+      <div class="row"><div class="lbl" style="margin:0">Saved songs on PC</div><button id="trefresh" style="flex:none;padding:6px 10px">↻</button></div>
+      <div class="songs" id="tsongs" style="margin-top:10px"><span class="hint">Loading…</span></div>
+    </div>
+  </section>
+
   <!-- COMPANION -->
   <section class="page" id="pg-char">
     <div class="card">
@@ -130,6 +182,7 @@
 
 <nav>
   <button class="on" data-p="player"><b>▶</b>Player</button>
+  <button data-p="tut"><b>🎓</b>Tutorial</button>
   <button data-p="piano"><b>🎹</b>Piano</button>
   <button data-p="char"><b>🥷</b>Companion</button>
 </nav>
@@ -150,7 +203,9 @@
     es.onopen = () => { $('#dot').classList.add('on'); $('#dot').textContent = 'connected'; $('#off').classList.remove('show'); };
     es.onerror = () => { $('#dot').classList.remove('on'); $('#dot').textContent = 'offline'; $('#off').classList.add('show'); };
     es.onmessage = e => {
-      const d = JSON.parse(e.data); if (d.type !== 'state') return;
+      const d = JSON.parse(e.data);
+      if (d.type === 'notes') return onNotes(d);
+      if (d.type !== 'state') return;
       st = d; stAt = performance.now();
       if (d.accent) document.documentElement.style.setProperty('--a', d.accent);
       $('#title').textContent = d.title || 'Nothing playing yet';
@@ -196,6 +251,7 @@
     $$('nav button').forEach(x => x.classList.toggle('on', x === b));
     $$('.page').forEach(p => p.classList.toggle('on', p.id === 'pg-' + b.dataset.p));
     if (b.dataset.p === 'piano') buildPiano();
+    if (b.dataset.p === 'tut') { buildTut(); loadSongs(); }
   });
 
   // touch piano — two octaves, multi-touch, sends note on/off to the PC
@@ -221,6 +277,61 @@
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => pianoEl.addEventListener(t, e => off(e.pointerId)));
   $('#octd').onclick = () => { base = Math.max(24, base - 12); buildPiano(); };
   $('#octu').onclick = () => { base = Math.min(84, base + 12); buildPiano(); };
+  // ---------- tutorial ----------
+  let tbase = 60, lastPress = '', lastTarget = [];
+  const isBlack = m => [1, 3, 6, 8, 10].includes(m % 12);
+  function drawKeys(el, b) {
+    el.replaceChildren();
+    const whites = []; for (let m = b; m < b + 24; m++) if (!isBlack(m)) whites.push(m);
+    const w = 100 / whites.length;
+    whites.forEach((m, i) => { const k = document.createElement('div'); k.className = 'wk'; k.dataset.m = m; k.style.left = i * w + '%'; k.style.width = w + '%'; k.textContent = NAMES[m % 12] + (m % 12 === 0 ? Math.floor(m / 12) - 1 : ''); el.append(k); });
+    for (let m = b; m < b + 24; m++) if (isBlack(m)) { const i = whites.indexOf(m - 1); const k = document.createElement('div'); k.className = 'bk'; k.dataset.m = m; k.style.left = (i + 1) * w - w * 0.32 + '%'; k.style.width = w * 0.64 + '%'; el.append(k); }
+  }
+  function buildTut() { drawKeys($('#tpiano'), tbase); $('#toctl').textContent = `C${Math.floor(tbase / 12) - 1}–B${Math.floor(tbase / 12)}`; markTargets(lastTarget); }
+  // fold any note into the visible 2 octaves so the phone always shows it
+  const foldT = m => { while (m < tbase) m += 12; while (m >= tbase + 24) m -= 12; return m; };
+  function markTargets(t) {
+    $$('#tpiano .tgt').forEach(k => k.classList.remove('tgt'));
+    t.forEach(m => { const k = $(`#tpiano [data-m="${foldT(m)}"]`); if (k) k.classList.add('tgt'); });
+  }
+  function onNotes(d) {
+    const modes = { practice: '🎓 LEARNING', play: '▶ AUTO-PLAY', live: '🎧 LIVE FROM VIDEO' };
+    $('#tmode').textContent = (modes[d.mode] || d.mode || '').toUpperCase();
+    const press = d.press || '·';
+    if (press !== lastPress) { lastPress = press; const p = $('#tpress'); p.textContent = press; p.classList.remove('pop'); void p.offsetWidth; p.classList.add('pop'); if (d.press && d.mode === 'practice') navigator.vibrate && navigator.vibrate(18); }
+    $('#tname').textContent = d.name ? 'PRESS · ' + d.name : '';
+    $('#tcombo').textContent = d.combo || 0; $('#tscore').textContent = d.score || 0; $('#tsong').textContent = d.song || '';
+    $('#tnow').style.setProperty('--pulse', Math.min(1, (d.combo || 0) / 20));
+    lastTarget = d.target || [];
+    // auto-shift the phone octave if the song lives elsewhere
+    if (lastTarget.length && $('#pg-tut').classList.contains('on')) {
+      const lo = Math.min(...lastTarget), want = Math.max(24, Math.min(84, Math.floor(lo / 12) * 12));
+      if (lastTarget.every(m => m < tbase || m >= tbase + 24) && want !== tbase) { tbase = want; buildTut(); return; }
+    }
+    markTargets(lastTarget);
+  }
+  const tpiano = $('#tpiano'), theld = new Map();
+  const ton = (id, k) => { const m = +k.dataset.m; theld.set(id, m); k.classList.add('down'); send({ type: 'note', m, on: true }); buzz(); };
+  const toff = id => { const m = theld.get(id); if (m == null) return; theld.delete(id); const k = $(`#tpiano [data-m="${m}"]`); if (k && ![...theld.values()].includes(m)) k.classList.remove('down'); send({ type: 'note', m, on: false }); };
+  tpiano.addEventListener('pointerdown', e => { e.preventDefault(); tpiano.setPointerCapture(e.pointerId); const k = keyAt(e.clientX, e.clientY); if (k) ton(e.pointerId, k); });
+  tpiano.addEventListener('pointermove', e => { if (!theld.has(e.pointerId)) return; const k = keyAt(e.clientX, e.clientY); if (k && +k.dataset.m !== theld.get(e.pointerId)) { toff(e.pointerId); ton(e.pointerId, k); } });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => tpiano.addEventListener(t, e => toff(e.pointerId)));
+  $('#toctd').onclick = () => { tbase = Math.max(24, tbase - 12); buildTut(); };
+  $('#toctu').onclick = () => { tbase = Math.min(84, tbase + 12); buildTut(); };
+  const learn = q => { q = q.trim(); if (!q) return; send({ type: 'tutorial', q }); buzz(); $('#tmode').textContent = '⏳ Opening on PC…'; $('#tpress').textContent = '🎹'; $('#tq').blur(); };
+  $('#tform').onsubmit = e => { e.preventDefault(); learn($('#tq').value); };
+  $$('[data-tq]').forEach(b => b.onclick = () => learn(b.dataset.tq));
+  $('#teasy').onclick = () => { const on = !$('#teasy').classList.contains('on'); $('#teasy').classList.toggle('on', on); send({ type: 'easy', value: on }); buzz(); };
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function loadSongs() {
+    fetch('/songs?k=' + encodeURIComponent(K)).then(r => r.json()).then(list => {
+      const box = $('#tsongs');
+      if (!list.length) { box.innerHTML = '<span class="hint">No saved songs yet — on the PC, press ⏺ Rec in the piano while a song plays.</span>'; return; }
+      box.innerHTML = list.map(s => `<div class="song"><div><b>${esc(s.name)}</b><small>${s.notes} notes · ${fmt(s.duration)}</small></div><button data-sid="${esc(s.id)}" data-mode="learn">🎓 Learn</button><button data-sid="${esc(s.id)}" data-mode="play">▶ Play</button></div>`).join('');
+      box.querySelectorAll('button').forEach(b => b.onclick = () => { send({ type: 'song', id: b.dataset.sid, mode: b.dataset.mode === "play" ? 'play' : 'practice' }); buzz(); });
+    }).catch(() => { $('#tsongs').innerHTML = '<span class="hint">Could not load songs.</span>'; });
+  }
+  $('#trefresh').onclick = loadSongs;
 })();
 </script>
 </body>

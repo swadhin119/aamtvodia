@@ -38,6 +38,8 @@
       this.echo = false; this.echoVoices = new Map(); // piano plays the detected notes live
       this.rec = null;             // recording of the song's notes
       this.player = null;          // saved-song playback / practice
+      this.easy = true;            // Easy mode: 2 big octaves, melody only, big PRESS display
+      this.pops = []; this.sparks = []; this.hud = null; this.lastHud = '';
       this.bindUI();
       new ResizeObserver(() => this.layout()).observe(this.keysCanvas.parentElement);
       new ResizeObserver(() => this.layout()).observe(this.rollCanvas.parentElement);
@@ -54,13 +56,14 @@
       document.getElementById('p-vol').value = p.volume ?? 70;
       this.keyNames = { ...(p.keyNames || {}) };
       this.echo = !!p.echo; document.getElementById('p-echo').classList.toggle('on', this.echo);
+      this.easy = p.easy !== false; this.syncEasyUI();
       this.layout();
     }
 
     bindUI() {
       const save = () => this.opts.onSettings({ piano: {
         labels: this.labels, range: this.range, instrument: this.instrument,
-        sensitivity: +document.getElementById('p-sens').value, volume: Math.round(this.volume * 100), echo: this.echo } });
+        sensitivity: +document.getElementById('p-sens').value, volume: Math.round(this.volume * 100), echo: this.echo, easy: this.easy } });
       this.saveSettings = save;
       document.getElementById('p-labels').onchange = e => { this.labels = e.target.value; save(); };
       document.getElementById('p-range').onchange = e => { this.range = +e.target.value; this.layout(); save(); };
@@ -79,6 +82,7 @@
         if (!this.echo) [...this.echoVoices.keys()].forEach(m => this.echoOff(m));
         this.opts.toast(this.echo ? 'Echo on — the piano now plays along with the song' : 'Echo off');
       };
+      document.getElementById('p-easy').onclick = () => { this.setEasy(!this.easy); save(); };
       document.getElementById('p-rec').onclick = () => this.rec ? this.stopRec() : this.startRec();
       document.getElementById('p-songs').onclick = () => this.popOpen === 'songs' ? this.closePop() : this.showSongs();
       document.getElementById('pl-pause').onclick = () => this.pauseSong();
@@ -107,6 +111,20 @@
       window.addEventListener('blur', () => [...this.userDown.keys()].forEach(m => this.noteOff(m)));
     }
 
+    setEasy(v) {
+      this.easy = !!v; this.syncEasyUI();
+      // Easy needs room for the big "PRESS" HUD: grow the dock if it is small
+      const root = document.documentElement, cur = parseFloat(getComputedStyle(root).getPropertyValue('--piano-h')) || 300;
+      if (this.easy && cur < 380) root.style.setProperty('--piano-h', Math.round(Math.min(420, Math.max(cur, innerHeight * 0.46))) + 'px');
+      this.layout();
+      if (this.opts.onSettings) this.opts.onSettings({ piano: { easy: this.easy } });
+    }
+    syncEasyUI() {
+      const b = document.getElementById('p-easy'); if (b) { b.classList.toggle('on', this.easy); b.textContent = this.easy ? '✨ Easy ON' : '✨ Easy'; }
+      document.getElementById('piano').classList.toggle('easy', this.easy);
+    }
+    // bring any note into the visible / PC-keyboard window (Easy mode)
+    fold(m) { if (!this.easy) return m; while (m < this.base) m += 12; while (m > this.base + 23) m -= 12; return m; }
     key_(code, down, repeat) {
       if (!this.open) return false;
       if (code === 'ArrowLeft' || code === 'ArrowRight') { if (down) this.shiftOctave(code === 'ArrowRight' ? 12 : -12); return true; }
@@ -118,6 +136,7 @@
       const [lo, hi] = RANGES[this.range];
       this.base = Math.max(lo - (lo % 12), Math.min(hi - 24, this.base + d));
       document.getElementById('p-oct').textContent = `${nameOf(this.base)}–${nameOf(this.base + 23)}`;
+      if (this.easy && this.geo) this.layout();
     }
     pcKey(m) {
       const off = m - this.base;
@@ -140,7 +159,7 @@
         c.width = Math.max(1, Math.round(r.width * dpr)); c.height = Math.max(1, Math.round(r.height * dpr));
         c.style.width = r.width + 'px'; c.style.height = r.height + 'px';
       }
-      const [lo, hi] = RANGES[this.range];
+      const [lo, hi] = this.easy ? [this.base, this.base + 24] : RANGES[this.range];
       this.lo = lo; this.hi = hi;
       const W = this.keysCanvas.width / dpr;
       const whites = []; for (let m = lo; m <= hi; m++) if (!isBlack(m)) whites.push(m);
@@ -160,7 +179,11 @@
     // ---------- detection input ----------
     onFrame(f) {
       const now = performance.now();
-      const next = new Map((f.notes || []).map(n => [n.m, n.v]));
+      let notes = f.notes || [];
+      if (this.easy) { const top = f.pitch ? f.pitch.midi : (notes[0] && notes[0].m); notes = top != null ? [{ m: this.fold(top), v: 1 }] : []; }
+      const next = new Map(notes.map(n => [n.m, n.v]));
+      const pianoEl = document.getElementById('piano'); pianoEl.style.setProperty('--pulse', (f.energy || 0).toFixed(2));
+      if (f.beat) { pianoEl.classList.remove('beat'); void pianoEl.offsetWidth; pianoEl.classList.add('beat'); }
       // roll segments
       for (const [m] of next) if (!this.openSeg.has(m)) {
         const s = { m, t0: now, t1: null }; this.segments.push(s); this.openSeg.set(m, s);
@@ -172,7 +195,7 @@
       // dominant note + PC key guide
       const noteEl = document.getElementById('p-note'), pressEl = document.getElementById('p-press');
       if (f.pitch) {
-        const m = f.pitch.midi;
+        const m = this.fold(f.pitch.midi);
         noteEl.textContent = `${nameOf(m)} · ${f.pitch.hz}Hz`;
         if (!this.player) { const k = this.pcKey(m); pressEl.textContent = (k ? k : (m < this.base ? '← shift' : 'shift →')) + (this.keyNames[m] ? ' · ' + this.keyNames[m] : ''); }
         document.getElementById('p-cents').textContent = (f.pitch.cents > 0 ? '+' : '') + f.pitch.cents + '¢';
@@ -268,8 +291,8 @@
       const target = P ? [...P.active.keys()] : [...this.detected.keys()];
       const hit = target.some(d => d % 12 === m % 12);
       if (target.length) {
-        if (hit) { this.combo++; this.score += 10 * Math.min(5, this.combo); this.flash = { m, t: performance.now(), ok: true }; }
-        else { this.combo = 0; this.flash = { m, t: performance.now(), ok: false }; }
+        if (hit) { this.combo++; this.score += 10 * Math.min(5, this.combo); this.flash = { m, t: performance.now(), ok: true }; this.celebrate(m, true); }
+        else { this.combo = 0; this.flash = { m, t: performance.now(), ok: false }; this.celebrate(m, false); }
         this.updateScore();
       }
     }
@@ -396,13 +419,20 @@
     }
     startSong(song, mode) {
       this.stopSong(); if (this.rec) this.stopRec();
-      const notes = song.notes.slice().sort((a, b) => a.t - b.t);
-      const groups = [];
+      let notes = song.notes.slice().sort((a, b) => a.t - b.t);
+      let groups = [];
       for (const n of notes) { const g = groups[groups.length - 1]; if (g && n.t - g.t < 0.07) g.notes.push(n); else groups.push({ t: n.t, notes: [n] }); }
+      if (this.easy) {
+        // Easy: melody only (highest note of each chord), folded into the two big octaves
+        const ms0 = notes.map(n => n.m).sort((a, b) => a - b), med0 = ms0[Math.floor(ms0.length / 2)];
+        this.base = 60; this.shiftOctave(Math.floor((med0 - 66) / 12) * 12);
+        groups = groups.map(g => { const top = g.notes.reduce((a, b) => (b.m > a.m ? b : a)); return { t: g.t, notes: [{ ...top, m: this.fold(top.m) }] }; });
+        notes = groups.map(g => g.notes[0]);
+      }
       this.player = { song, notes, groups, gi: 0, need: null, mode, t: -2, speed: +document.getElementById('pl-speed').value || 1, paused: false, idx: 0, active: new Map(), last: performance.now() };
       // move the PC-keyboard window to where most of the song lives
-      const ms = notes.map(n => n.m).sort((a, b) => a - b), med = ms[Math.floor(ms.length / 2)];
-      this.base = 60; this.shiftOctave(Math.floor((med - 66) / 12) * 12);
+      if (!this.easy) { const ms = notes.map(n => n.m).sort((a, b) => a - b), med = ms[Math.floor(ms.length / 2)]; this.base = 60; this.shiftOctave(Math.floor((med - 66) / 12) * 12); }
+      this.layout();
       document.getElementById('pl-name').textContent = song.name;
       document.getElementById('pl-mode').textContent = mode === 'play' ? '▶ PLAY' : '🎓 LEARN';
       document.getElementById('pl-hint').textContent = mode === 'play' ? 'Play along — matching notes score points' : 'Press the glowing key (any octave) to move on';
@@ -434,8 +464,8 @@
       if (!P.need) { this.flash = { m, t: now, ok: false }; return; }
       if (P.need.has(m % 12)) {
         P.need.delete(m % 12); this.flash = { m, t: now, ok: true };
-        if (!P.need.size) { this.combo++; this.score += 10 * Math.min(5, this.combo); P.gi++; P.need = null; this.updateScore(); }
-      } else { this.combo = 0; this.flash = { m, t: now, ok: false }; this.updateScore(); }
+        if (!P.need.size) { this.combo++; this.score += 10 * Math.min(5, this.combo); P.gi++; P.need = null; this.updateScore(); this.celebrate(m, true); }
+      } else { this.combo = 0; this.flash = { m, t: now, ok: false }; this.updateScore(); this.celebrate(m, false); }
     }
     tickSong(now) {
       const P = this.player; if (!P) return;
@@ -459,6 +489,28 @@
       }
       if (!this._plT || now - this._plT > 250) { this._plT = now; document.getElementById('pl-time').textContent = `${fmt(Math.max(0, P.t))} / ${fmt(P.song.duration)}`; }
     }
+    celebrate(m, ok) {
+      const k = this.geo && this.geo.get(m); if (!k) return;
+      const x = k.x + k.w / 2, now = performance.now();
+      const words = this.combo >= 20 ? ['LEGENDARY!', 'GODLIKE!'] : this.combo >= 10 ? ['AMAZING!', 'ON FIRE!'] : this.combo >= 4 ? ['GREAT!', 'NICE!'] : ['PERFECT!', 'GOOD!'];
+      this.pops.push({ x, t: now, ok, text: ok ? words[Math.floor(Math.random() * words.length)] + (this.combo > 1 ? ' x' + this.combo : '') : 'MISS' });
+      if (ok) for (let i = 0; i < 16; i++) { const a = Math.random() * Math.PI - Math.PI; const sp = 60 + Math.random() * 160; this.sparks.push({ x, y: null, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, t: now, hue: Math.random() }); }
+      if (ok && this.combo > 0 && this.combo % 10 === 0 && this.opts.onCombo) this.opts.onCombo(this.combo);
+    }
+    // the big "what to press" target used by the HUD and sent to phones
+    computeHud() {
+      const P = this.player; let target = [];
+      if (P && P.mode === 'practice' && P.target) target = [...P.target];
+      else if (P) target = [...P.active.keys()];
+      else target = [...this.detected.keys()];
+      const m = target[0];
+      return {
+        mode: P ? P.mode : 'live', song: P ? P.song.name : '',
+        target, press: m != null ? target.map(x => this.pcKeyAny(x) || '?').join(' + ') : '',
+        name: m != null ? target.map(x => this.keyNames[x] || nameOf(x)).join(' + ') : '',
+        combo: this.combo, score: this.score
+      };
+    }
     updateScore() { document.getElementById('p-score').textContent = this.score + (this.combo > 1 ? `  x${Math.min(5, this.combo)}` : ''); }
 
     // ---------- drawing ----------
@@ -466,10 +518,48 @@
       requestAnimationFrame(tt => this.loop(tt));
       this.tickSong(t);
       if (!this.open || !this.geo) return;
+      this.hud = this.computeHud();
+      if (this.opts.onHud && (!this._hudT || t - this._hudT > 120)) {
+        const key = JSON.stringify(this.hud);
+        if (key !== this.lastHud) { this.lastHud = key; this._hudT = t; this.opts.onHud(this.hud); }
+      }
       this.drawRoll(t); this.drawKeys(t);
     }
     css(v) { return getComputedStyle(document.body).getPropertyValue(v).trim(); }
     drawRoll(now) {
+      this.drawRollBase(now);
+      const c = this.rollCanvas, g = c.getContext('2d'), dpr = this.dpr, W = c.width / dpr, H = c.height / dpr;
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const acc = this.css('--accent'), acc2 = this.css('--accent2');
+      // Easy HUD: giant key to press
+      if (this.easy && this.hud && this.hud.press) {
+        const big = Math.min(64, H * 0.42);
+        g.save(); g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.shadowColor = acc; g.shadowBlur = 28; g.fillStyle = '#fff'; g.font = `900 ${big}px Segoe UI, sans-serif`;
+        const pulse = 1 + 0.04 * Math.sin(now / 140);
+        g.translate(W / 2, H * 0.42); g.scale(pulse, pulse); g.fillText(this.hud.press, 0, 0); g.restore();
+        g.save(); g.textAlign = 'center'; g.fillStyle = acc2; g.shadowColor = acc2; g.shadowBlur = 12; g.font = `700 ${Math.max(11, big * 0.26)}px Segoe UI, sans-serif`;
+        g.fillText('PRESS  ·  ' + this.hud.name, W / 2, H * 0.42 + big * 0.62); g.restore();
+      }
+      if (this.combo > 2) { g.save(); g.textAlign = 'right'; g.font = '800 16px Segoe UI, sans-serif'; g.fillStyle = acc; g.shadowColor = acc; g.shadowBlur = 12; g.fillText(`🔥 ${this.combo} COMBO`, W - 14, 24); g.restore(); }
+      // popups
+      this.pops = this.pops.filter(p => now - p.t < 900);
+      for (const p of this.pops) {
+        const k = (now - p.t) / 900;
+        g.save(); g.globalAlpha = 1 - k; g.textAlign = 'center'; g.font = `900 ${p.ok ? 18 : 14}px Segoe UI, sans-serif`;
+        g.fillStyle = p.ok ? '#3dffa8' : '#ff4d6d'; g.shadowColor = g.fillStyle; g.shadowBlur = 14;
+        g.fillText(p.text, Math.max(50, Math.min(W - 50, p.x)), H - 18 - k * 60); g.restore();
+      }
+      // sparks
+      this.sparks = this.sparks.filter(sp => now - sp.t < 800);
+      for (const sp of this.sparks) {
+        const dt = (now - sp.t) / 1000; const x = sp.x + sp.vx * dt, y = H - 6 + sp.vy * dt + 260 * dt * dt;
+        g.fillStyle = sp.hue > 0.5 ? acc : acc2; g.globalAlpha = Math.max(0, 1 - dt / 0.8); g.shadowColor = g.fillStyle; g.shadowBlur = 8;
+        g.fillRect(x - 2, y - 2, 4, 4);
+      }
+      g.globalAlpha = 1; g.shadowBlur = 0;
+    }
+    drawRollBase(now) {
       const c = this.rollCanvas, g = c.getContext('2d'), dpr = this.dpr, W = c.width / dpr, H = c.height / dpr;
       g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
       const acc = this.css('--accent'), acc2 = this.css('--accent2');

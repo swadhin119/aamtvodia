@@ -9,8 +9,8 @@
   yt.setAttribute('partition', 'persist:youtube');
   yt.setAttribute('allowpopups', '');
   yt.setAttribute('preload', await neo.webviewPreload());
-  yt.setAttribute('src', 'https://www.youtube.com/');
-  $('#stage').appendChild(yt);
+  yt.setAttribute('src', 'about:blank');
+  $('#w-player').prepend(yt);
 
   // ---------------- toast ----------------
   let toastT;
@@ -20,29 +20,80 @@
   // ---------------- webview ----------------
   let ready = false;
   const cmd = (type, extra = {}) => { if (ready) try { yt.send('cmd', { type, ...extra }); } catch {} };
-  const pushPageSettings = () => { cmd('piano', { value: piano && piano.open ? window.PianoSense.CODES : null }); cmd('fx', { value: S.fx }); cmd('focus', { value: S.focus }); cmd('accent', { value: S.accent }); cmd('sens', { value: S.piano.sensitivity }); cmd('sbcfg', { value: S.sponsor }); };
-  yt.addEventListener('dom-ready', () => { ready = true; pushPageSettings(); setTimeout(() => $('#boot').classList.add('gone'), 300); });
-  yt.addEventListener('did-navigate-in-page', e => { updateDock(e.url); pushPageSettings(); });
-  yt.addEventListener('did-navigate', e => { updateDock(e.url); });
+  const pushPageSettings = () => { cmd('piano', { value: piano && piano.open ? window.PianoSense.CODES : null }); cmd('fx', { value: S.fx }); cmd('focus', { value: S.focus }); cmd('accent', { value: S.accent }); cmd('sens', { value: S.piano.sensitivity }); cmd('sbcfg', { value: S.sponsor }); cmd('playerOnly', { value: true }); };
+  yt.addEventListener('dom-ready', () => { ready = true; pushPageSettings(); });
+  setTimeout(() => $('#boot').classList.add('gone'), 600);
+  yt.addEventListener('did-navigate-in-page', e => { pushPageSettings(); syncFromUrl(e.url); });
+  yt.addEventListener('did-navigate', e => syncFromUrl(e.url));
   yt.addEventListener('did-fail-load', e => { if (e.errorCode !== -3 && e.isMainFrame) toast('Network issue: ' + e.errorDescription); });
-  neo.on('navigate', url => yt.loadURL(url));
 
-  function updateDock(url) {
-    $$('#dock [data-go]').forEach(b => b.classList.toggle('active', url.replace(/\/$/, '') === b.dataset.go.replace(/\/$/, '')));
-  }
-  $$('#dock [data-go]').forEach(b => b.onclick = () => yt.loadURL(b.dataset.go));
-  $$('[data-nav]').forEach(b => b.onclick = () => {
-    const n = b.dataset.nav;
-    if (n === 'back' && yt.canGoBack()) yt.goBack(); else if (n === 'forward' && yt.canGoForward()) yt.goForward(); else if (n === 'reload') yt.reload();
+  // ---------------- API-only YouTube: our own UI browses, the webview only plays ----------------
+  const idFromUrl = u => (/[?&]v=([\w-]{11})/.exec(u || '') || /youtu\.be\/([\w-]{11})/.exec(u || '') || /\/(?:shorts|live|embed)\/([\w-]{11})/.exec(u || '') || [])[1] || null;
+  let nowVideo = null, queue = [], watching = false;
+  const ui = window.NeoUI.create({
+    neo, S: () => S, save, toast,
+    play: (v, list) => playVideo(v, list),
+    tutorial: (v, list) => startTutorial(v, list),
+    learnSong: (song, mode) => { togglePiano(true); piano.setEasy(true); piano.startSong(song, mode); },
+    pianoSongs: () => neo.songs.list(),
+    onView: () => setWatchMode(false)
   });
+  function setWatchMode(on) {
+    watching = on;
+    const w = $('#watch');
+    w.classList.toggle('hidden', !on && !nowVideo);
+    w.classList.toggle('floating', !on && !!nowVideo);
+    $('#views').classList.toggle('hidden', on);
+    $$('#dock [data-view]').forEach(b => b.classList.toggle('active', on ? b.dataset.view === 'watch' : b.classList.contains('active') && b.dataset.view !== 'watch'));
+  }
+  async function playVideo(v, list) {
+    if (typeof v === 'string') v = await ui.videoById(v);
+    nowVideo = v; queue = list && list.length ? list : (queue.some(x => x.id === v.id) ? queue : [v]);
+    $('#explore')?.remove();
+    setWatchMode(true);
+    const cur = idFromUrl(yt.getURL && ready ? yt.getURL() : '');
+    if (cur !== v.id) Promise.resolve(yt.loadURL('https://www.youtube.com/watch?v=' + v.id)).catch(() => {});
+    ui.watchPanel(v, queue, $('#w-side')).then(full => { nowVideo = full; });
+  }
+  function syncFromUrl(url) {
+    if (!url || url === 'about:blank') return;
+    const id = idFromUrl(url);
+    if (!id) { // never show YouTube's own pages — only the player
+      toast('That page is not available in NeoTube X — use the app\'s Home & search');
+      if (yt.canGoBack()) yt.goBack(); else if (nowVideo) yt.loadURL('https://www.youtube.com/watch?v=' + nowVideo.id);
+      return;
+    }
+    if (!nowVideo || nowVideo.id !== id) { const known = queue.find(x => x.id === id); nowVideo = known || { id, title: '', channel: '' }; ui.watchPanel(nowVideo, queue, $('#w-side')).then(f => { nowVideo = f; }); }
+  }
+  function playNext(dir = 1) {
+    if (!nowVideo) return;
+    const i = queue.findIndex(x => x.id === nowVideo.id);
+    const nx = queue[i + dir];
+    if (nx) playVideo(nx, queue); else if (dir > 0) cmd('next');
+  }
+  $('#w-expand').onclick = () => setWatchMode(true);
+  $('#w-close').onclick = () => { cmd('pause'); nowVideo = null; yt.loadURL('about:blank'); setWatchMode(false); $('#watch').classList.add('hidden'); };
+  $('#w-player').addEventListener('dblclick', e => { if ($('#watch').classList.contains('floating')) setWatchMode(true); });
+  neo.on('navigate', url => { const id = idFromUrl(url); if (id) playVideo(id); });
+  $$('#dock [data-view]').forEach(b => b.onclick = () => {
+    if (b.dataset.view === 'watch') { if (nowVideo) setWatchMode(true); else toast('Nothing playing yet — pick a video on Home'); return; }
+    ui.go(b.dataset.view, b.dataset.arg); $$('#dock [data-view]').forEach(x => x.classList.toggle('active', x === b));
+  });
+  $$('[data-nav]').forEach(b => b.onclick = () => { const n = b.dataset.nav; if (n === 'back') { if (watching) setWatchMode(false); else ui.back(); } else if (n === 'forward') ui.forward(); else ui.reload(); });
   $('#search').onsubmit = e => {
     e.preventDefault();
     const q = $('#q').value.trim(); if (!q) return;
-    if (/^(https?:\/\/)?(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(q)) yt.loadURL(q.startsWith('http') ? q : 'https://' + q);
-    else if (S.api.key && S.api.search) apiSearch(q);
-    else yt.loadURL('https://www.youtube.com/results?search_query=' + encodeURIComponent(q));
+    const id = /^(https?:\/\/)?(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//i.test(q) ? idFromUrl(q) : (/^[\w-]{11}$/.test(q) ? q : null);
+    if (id) playVideo(id); else if (ui.hasKey()) { setWatchMode(false); ui.go('search', { q }); } else { ui.go('setup'); toast('Add your YouTube API key to search'); }
     $('#q').blur();
   };
+  async function startTutorial(v, list) {
+    togglePiano(true); piano.setEasy(true);
+    if (!nowVideo || nowVideo.id !== v.id) await playVideo(v, list); else setWatchMode(true);
+    cmd('play');
+    toast('🎹 Piano tutorial — press the glowing key! (Rec saves it to learn later)', 3500);
+    neo.charSay('Let\'s learn this one together! 🎹');
+  }
 
   // ---------------- window controls ----------------
   $$('[data-win]').forEach(b => b.onclick = () => neo.win(b.dataset.win));
@@ -74,6 +125,7 @@
       case 'key': piano.key_(d.code, d.down, d.repeat); break;
       case 'hotkey': hotkey(d.code, d.shift); break;
       case 'video': onVideo(d); break;
+      case 'ended': if (S.ui.autoplay && !piano.player) playNext(1); break;
       case 'skipped': {
         sbStats.count++; sbStats.saved += d.to - d.from; showSbStats();
         lastSkip = d; toast(`⏭ Skipped ${SB_CATS[d.category]?.[0] || d.category} (${Math.round(d.to - d.from)}s) — click to undo`, 3500);
@@ -123,6 +175,8 @@
 
   // ---------------- piano ----------------
   const piano = new window.PianoSense({ onSettings: p => save(p), toast, onSensitivity: v => cmd('sens', { value: v }),
+    onHud: h => neo.remote.notes(h),
+    onCombo: n => { neo.charAction(n % 25 === 0 ? 'dance' : 'cheer'); neo.charSay(pick([`${n} combo! 🔥`, `Sugoi! ${n} in a row ✨`, `You're on fire — ${n}! 🎹`])); },
     getTitle: () => player.title || '', onSongStart: () => { if (!player.paused) cmd('pause'); } });
   piano.applySettings(S.piano);
   const togglePiano = (v = !piano.open) => { piano.show(v); cmd('piano', { value: v ? window.PianoSense.CODES : null }); $('#btn-piano').classList.toggle('on', v); if (v) toast('PianoSense on — play a song, glowing keys show what to press'); };
@@ -292,79 +346,40 @@
   [['enabled', '#sb-enabled'], ['auto', '#sb-auto'], ['markers', '#sb-markers']].forEach(([k, sel]) => $(sel).onchange = async e => { await save({ sponsor: { [k]: e.target.checked } }); cmd('sbcfg', { value: S.sponsor }); });
   fillSb();
 
-  // ---------------- YouTube Data API v3: explore grid ----------------
-  const fmtNum = n => { n = +n || 0; return n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : String(n); };
-  const fmtDur = iso => { const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(iso || ''); if (!m) return ''; const [h, mi, se] = [+m[1] || 0, +m[2] || 0, +m[3] || 0]; return (h ? h + ':' + String(mi).padStart(2, '0') : mi) + ':' + String(se).padStart(2, '0'); };
-  const ago = d => { const s = (Date.now() - new Date(d)) / 1000; const u = [[31536000, 'year'], [2592000, 'month'], [86400, 'day'], [3600, 'hour'], [60, 'minute']]; for (const [k, n] of u) if (s >= k) { const v = Math.floor(s / k); return `${v} ${n}${v > 1 ? 's' : ''} ago`; } return 'just now'; };
-  let exState = null;
-  function openExplore(title, sub) {
-    $('#explore').classList.remove('hidden'); $('#ex-title').innerHTML = ''; $('#ex-title').append(title); $('#ex-sub').textContent = sub || '';
-    $('#ex-grid').replaceChildren(Object.assign(document.createElement('div'), { className: 'ex-empty', textContent: 'Loading from YouTube API…' }));
-  }
-  $('#ex-close').onclick = () => $('#explore').classList.add('hidden');
-  $('#ex-more').onclick = () => exState && exState.next && exState.load(exState.next, true);
-  async function renderVideos(items, append) {
-    const grid = $('#ex-grid'); if (!append) grid.replaceChildren();
-    if (!items.length && !append) grid.append(Object.assign(document.createElement('div'), { className: 'ex-empty', textContent: 'No results.' }));
-    items.forEach((v, i) => {
-      const sn = v.snippet || {}, st = v.statistics || {}, id = typeof v.id === 'string' ? v.id : v.id.videoId;
-      const card = document.createElement('div'); card.className = 'card'; card.style.animationDelay = (i * 25) + 'ms';
-      const th = document.createElement('div'); th.className = 'th';
-      const img = document.createElement('img'); img.loading = 'lazy'; img.src = (sn.thumbnails?.high || sn.thumbnails?.medium || sn.thumbnails?.default || {}).url || ''; th.append(img);
-      if (v.contentDetails) th.append(Object.assign(document.createElement('span'), { className: 'dur', textContent: fmtDur(v.contentDetails.duration) }));
-      const meta = document.createElement('div'); meta.className = 'meta';
-      meta.append(Object.assign(document.createElement('div'), { className: 't', textContent: decode(sn.title || '') }),
-        Object.assign(document.createElement('div'), { className: 'c', textContent: `${sn.channelTitle || ''} · ${sn.publishedAt ? ago(sn.publishedAt) : ''}` }));
-      if (st.viewCount) meta.append(Object.assign(document.createElement('div'), { className: 'st', textContent: `👁 ${fmtNum(st.viewCount)}   👍 ${fmtNum(st.likeCount)}   💬 ${fmtNum(st.commentCount)}` }));
-      card.append(th, meta);
-      card.onclick = () => { $('#explore').classList.add('hidden'); yt.loadURL('https://www.youtube.com/watch?v=' + id); };
-      grid.append(card);
-    });
-  }
-  const decode = t => { const d = document.createElement('textarea'); d.innerHTML = t; return d.value; };
-  const apiErr = e => { $('#ex-grid').replaceChildren(Object.assign(document.createElement('div'), { className: 'ex-empty', textContent: '⚠ ' + e })); };
-  async function withDetails(ids) {
-    if (!ids.length) return [];
-    const r = await neo.ytApi('videos', { part: 'snippet,statistics,contentDetails', id: ids.join(','), maxResults: 50 });
-    if (r.error) return [];
-    const byId = new Map(r.items.map(x => [x.id, x])); return ids.map(i => byId.get(i)).filter(Boolean);
-  }
-  function apiSearch(q) {
-    const t = document.createElement('span'); t.append('SEARCH '); t.append(Object.assign(document.createElement('b'), { textContent: q }));
-    openExplore(t, 'via YouTube Data API');
-    exState = { load: async (pageToken, append) => {
-      const r = await neo.ytApi('search', { part: 'snippet', q, type: 'video', maxResults: 24, regionCode: S.api.region, ...(pageToken ? { pageToken } : {}) });
-      if (r.error) return apiErr(r.error);
-      exState.next = r.nextPageToken; renderVideos(await withDetails(r.items.map(x => x.id.videoId)), append);
-    } };
-    exState.load();
-  }
-  function apiChart(label, categoryId) {
-    const t = document.createElement('span'); t.append(label + ' '); t.append(Object.assign(document.createElement('b'), { textContent: S.api.region }));
-    openExplore(t, 'Most popular right now · YouTube Data API');
-    exState = { load: async (pageToken, append) => {
-      const r = await neo.ytApi('videos', { part: 'snippet,statistics,contentDetails', chart: 'mostPopular', regionCode: S.api.region, maxResults: 24, ...(categoryId ? { videoCategoryId: categoryId } : {}), ...(pageToken ? { pageToken } : {}) });
-      if (r.error) return apiErr(r.error);
-      exState.next = r.nextPageToken; renderVideos(r.items, append);
-    } };
-    exState.load();
-  }
-  $('#api-key').value = S.api.key; $('#api-region').value = S.api.region; $('#api-search').checked = S.api.search;
+  // ---------------- YouTube Data API settings + UI customisation ----------------
+  $('#api-key').value = S.api.key; $('#api-region').value = S.api.region;
   $('#api-key').addEventListener('change', async e => { await save({ api: { key: e.target.value.trim() } }); $('#api-status').textContent = S.api.key ? 'Key saved.' : 'Key removed.'; });
-  $('#api-region').onchange = e => save({ api: { region: e.target.value } });
-  $('#api-search').onchange = e => save({ api: { search: e.target.checked } });
+  $('#api-region').onchange = async e => { await save({ api: { region: e.target.value } }); ui.cacheClear(); };
   $('#api-test').onclick = async () => {
     await save({ api: { key: $('#api-key').value.trim() } });
     $('#api-status').textContent = 'Testing…';
     const r = await neo.ytApi('videos', { part: 'id', chart: 'mostPopular', maxResults: 1, regionCode: S.api.region });
-    $('#api-status').textContent = r.error ? '❌ ' + r.error : '✅ Connected! Search in the title bar now uses the API.';
+    $('#api-status').textContent = r.error ? '❌ ' + r.error : '✅ Connected!';
+    if (!r.error) ui.go('home');
   };
-  $('#api-trending').onclick = () => apiChart('TRENDING');
-  $('#api-music').onclick = () => apiChart('TOP MUSIC', '10');
-  $('#api-anime').onclick = () => apiSearch('anime ost piano');
-  // Dock "Hot" uses the API grid when a key is set
-  const hotBtn = $('#dock [data-go$="trending"]');
-  if (hotBtn) hotBtn.onclick = () => S.api.key ? apiChart('TRENDING') : yt.loadURL(hotBtn.dataset.go);
+  $('#api-home').onclick = () => { setWatchMode(false); ui.go('home'); };
+  $('#api-clear').onclick = () => { ui.cacheClear(); toast('API cache cleared'); };
+  function applyUI() {
+    const u = S.ui, b = document.body;
+    b.className = b.className.replace(/\b(cards|dens|bg|font)-\w+/g, '').trim();
+    b.classList.add('cards-' + u.cardStyle, 'dens-' + u.density, 'bg-' + u.bg, 'font-' + u.font);
+    document.documentElement.style.setProperty('--card-r', u.radius + 'px');
+    ['cardStyle', 'density', 'bg', 'font'].forEach(k => $('#u-' + k).value = u[k]);
+    $('#u-radius').value = u.radius; $('#u-radius-v').textContent = u.radius + 'px';
+    $('#u-hero').checked = u.hero; $('#u-showStats').checked = u.showStats;
+    $('#u-sections').replaceChildren(...Object.entries(window.NeoUI.SECTIONS).map(([k, sec]) => {
+      const on = u.sections.includes(k);
+      const bt = document.createElement('button'); bt.className = 'chip' + (on ? ' on' : ''); bt.textContent = (on ? (u.sections.indexOf(k) + 1) + '. ' : '') + sec.label;
+      bt.onclick = async () => { await save({ ui: { sections: on ? u.sections.filter(x => x !== k) : [...u.sections, k] } }); applyUI(); };
+      return bt;
+    }));
+  }
+  ['cardStyle', 'density', 'bg', 'font'].forEach(k => $('#u-' + k).onchange = async e => { await save({ ui: { [k]: e.target.value } }); applyUI(); });
+  $('#u-radius').oninput = async e => { await save({ ui: { radius: +e.target.value } }); applyUI(); };
+  $('#u-hero').onchange = async e => { await save({ ui: { hero: e.target.checked } }); applyUI(); };
+  $('#u-showStats').onchange = async e => { await save({ ui: { showStats: e.target.checked } }); applyUI(); };
+  applyUI();
+  ui.go(ui.hasKey() ? 'home' : 'setup');
 
   // ---------------- phone remote ----------------
   async function showRemote(info) {
@@ -390,8 +405,15 @@
       case 'rate': cmd('rate', { value: Math.max(0.25, Math.min(4, +c.value || 1)) }); player.rate = +c.value; break;
       case 'volume': cmd('volume', { value: Math.max(0, Math.min(1, +c.value)) }); break;
       case 'search': { const q = String(c.q || '').slice(0, 200).trim(); if (!q) break;
-        if (OK_URL.test(q)) yt.loadURL(q); else if (S.api.key && S.api.search) apiSearch(q); else yt.loadURL('https://www.youtube.com/results?search_query=' + encodeURIComponent(q)); break; }
-      case 'open': if (OK_URL.test(String(c.url || ''))) { $('#explore').classList.add('hidden'); yt.loadURL(c.url); } break;
+        const id = OK_URL.test(q) ? idFromUrl(q) : null;
+        if (id) playVideo(id); else if (ui.hasKey()) ui.firstResult(q).then(v => v ? playVideo(v) : toast('No results for ' + q)); break; }
+      case 'open': { const id = idFromUrl(String(c.url || '')); if (id) playVideo(id); break; }
+      case 'tutorial': { const q = String(c.q || '').slice(0, 200).trim(); if (!q) break;
+        const id = OK_URL.test(q) || /^[\w-]{11}$/.test(q) ? (idFromUrl(q) || q) : null;
+        const go = v => { if (!v) return toast('No results for ' + q); startTutorial(v, [v]); toast('📱 Tutorial started from your phone'); };
+        if (id) ui.videoById(id).then(go); else if (ui.hasKey()) ui.firstResult(q + ' piano').then(go); break; }
+      case 'song': neo.songs.list().then(list => { const s = list.find(x => x.id === c.id); if (s) { togglePiano(true); piano.setEasy(true); piano.startSong(s, c.mode === 'play' ? 'play' : 'practice'); toast('📱 ' + (c.mode === 'play' ? 'Playing' : 'Learning') + ' “' + s.name + '”'); } }); break;
+      case 'easy': piano.setEasy(!!c.value); break;
       case 'char': if (['slash', 'wave', 'dance', 'sleep', 'cheer', 'turn'].includes(c.value)) neo.charAction(c.value); break;
       case 'say': neo.charSay(String(c.text || '').slice(0, 80)); break;
       case 'piano': togglePiano(!!c.value); break;

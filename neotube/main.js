@@ -20,9 +20,11 @@ const DEFAULTS = {
     pattern: 'wave', hairStyle: 'spiky', blade: '#3fb8ff', accessory: 'mask', element: 'water',
     animSpeed: 1, reactMusic: true, speech: true, followCursor: true, customModel: null
   },
-  piano: { labels: 'both', range: 61, sensitivity: 55, instrument: 'grand', volume: 70, echo: false, keyNames: {} },
+  piano: { labels: 'both', range: 61, sensitivity: 55, instrument: 'grand', volume: 70, echo: false, keyNames: {}, easy: true },
   api: { key: '', region: 'IN', search: true },
   remote: { enabled: false, token: '' },
+  ui: { cardStyle: 'glass', density: 'cozy', radius: 14, showStats: true, hero: true, bg: 'grid', autoplay: true, font: 'default',
+    sections: ['trending', 'music', 'piano', 'gaming', 'film', 'tech'] },
   sponsor: { enabled: true, auto: true, markers: true, categories: ['sponsor', 'selfpromo', 'interaction'] }
 };
 
@@ -275,7 +277,7 @@ ipcMain.handle('save-screenshot', async (_e, dataUrl) => {
 });
 ipcMain.on('show-file', (_e, f) => shell.showItemInFolder(f));
 // ---------------- YouTube Data API v3 (user's own key) ----------------
-const API_ENDPOINTS = new Set(['search', 'videos', 'channels', 'playlistItems', 'videoCategories']);
+const API_ENDPOINTS = new Set(['search', 'videos', 'channels', 'playlistItems', 'videoCategories', 'commentThreads', 'playlists']);
 ipcMain.handle('yt-api', async (_e, { endpoint, params }) => {
   const key = (settings.api && settings.api.key || '').trim();
   if (!key) return { error: 'Add your YouTube API key in Settings → API first.' };
@@ -326,7 +328,7 @@ ipcMain.handle('songs:delete', (_e, id) => writeSongs(readSongs().filter(x => x.
 const http = require('http');
 const os = require('os');
 let remoteServer = null, remotePort = 0, remoteClients = new Set(), remoteState = {};
-const REMOTE_CMDS = new Set(['toggle', 'play', 'pause', 'next', 'prev', 'seek', 'seekAbs', 'rate', 'volume', 'search', 'open', 'char', 'note', 'mini', 'piano', 'shot', 'say']);
+const REMOTE_CMDS = new Set(['tutorial', 'song', 'easy', 'toggle', 'play', 'pause', 'next', 'prev', 'seek', 'seekAbs', 'rate', 'volume', 'search', 'open', 'char', 'note', 'mini', 'piano', 'shot', 'say']);
 function lanIPs() {
   const out = [];
   for (const [name, list] of Object.entries(os.networkInterfaces())) for (const a of list || []) {
@@ -356,6 +358,10 @@ function startRemote() {
     if (!okToken) { res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end('NeoTube X: scan the QR code shown in the app (Settings → Mobile).'); }
     if (req.method === 'GET' && u.pathname === '/') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(page);
+    }
+    if (req.method === 'GET' && u.pathname === '/songs') {
+      const list = readSongs().map(x => ({ id: x.id, name: x.name, notes: x.notes.length, duration: x.duration }));
+      res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(list));
     }
     if (req.method === 'GET' && u.pathname === '/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
@@ -405,6 +411,12 @@ ipcMain.handle('remote:new-link', async () => {
   settings.remote.token = crypto.randomBytes(12).toString('hex'); saveSettings();
   for (const r of remoteClients) r.end(); remoteClients.clear();
   return remoteInfoWithQR();
+});
+// live piano tutorial HUD for phones (which key to press now)
+ipcMain.on('remote-notes', (_e, n) => {
+  if (!remoteClients.size) return;
+  const msg = `data: ${JSON.stringify({ type: 'notes', ...n })}\n\n`;
+  for (const r of remoteClients) r.write(msg);
 });
 ipcMain.on('remote-state', (_e, st) => {
   remoteState = st;

@@ -33,7 +33,8 @@ contextBridge.exposeInMainWorld('neo', {
     set: (on) => ipcRenderer.invoke('remote:set', on),
     info: () => ipcRenderer.invoke('remote:info'),
     newLink: () => ipcRenderer.invoke('remote:new-link'),
-    state: (st) => ipcRenderer.send('remote-state', st)
+    state: (st) => ipcRenderer.send('remote-state', st),
+    notes: (n) => ipcRenderer.send('remote-notes', n)
   },
   on
 });

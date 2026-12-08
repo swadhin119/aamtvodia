@@ -2,7 +2,9 @@
 
 A futuristic YouTube desktop app for PC with a **3D anime companion** that sits on the window's title bar, a **piano trainer** (**PianoSense**) that tells you which keys to press for the song that's playing, audio FX, themes and more.
 
-![preview](docs/preview.png)
+![home](docs/home.png)
+
+<img src="docs/phone-tutorial.png" width="260" alt="phone tutorial">
 
 ## Features
 
@@ -46,9 +48,22 @@ A futuristic YouTube desktop app for PC with a **3D anime companion** that sits 
 - Coloured segments on the progress bar, a toast with **click to undo**, and a "minutes saved" counter.
 - Privacy: only the first 4 characters of the video ID's SHA-256 hash are sent.
 
-### 🔑 YouTube Data API v3
-- Settings → **API**: paste your free API key. Title-bar search then opens a futuristic results grid with views, likes, comments and duration. **Trending**, **Top music** and **Anime OST** grids per region. The dock's "Hot" button uses it too.
-- Get a key: Google Cloud Console → New project → enable "YouTube Data API v3" → Credentials → Create API key. The free quota allows about 100 searches a day.
+### 🔑 API-only YouTube (no youtube.com pages)
+- The whole app runs on the official **YouTube Data API v3**. On first launch a setup screen asks for your free key. After that you get NeoTube's own interface. YouTube's website is never shown: only its video player is used, full-size inside the watch page.
+- **Home:** a hero carousel (trending #1–8), category chips and rails (Trending, Music, Piano covers, Gaming, Film, Tech, Anime OST, Lo-fi, channels you follow…), plus "Continue watching".
+- **Search** with infinite scroll, **channel pages** (banner, stats, uploads, follow), and a **watch page** with stats, description, Up next / Comments / More from channel, autoplay, favourite, watch later and copy link.
+- **Library** (stored only on your PC): History, Watch later, Favourites, Following, and Piano songs.
+- A **floating mini player** keeps playing while you browse other pages.
+- Get a key: Google Cloud Console → New project → enable "YouTube Data API v3" → Credentials → Create API key. The free quota allows about 100 searches a day, and the home rails are cached to save quota.
+
+### 🎨 Customization (Settings → Look)
+- Card style: **Glass / Neon / Holo / Solid** · Density: Compact / Cozy / Large · Corner radius slider
+- Background: **Grid / Aurora / Stars / Off** · Font: Default / Tech / Round
+- Hero on/off, stats on cards on/off, which home rails to show and in what order, region, plus the existing themes and accent colour.
+
+### 🎓 Easy piano tutorial (with the phone)
+- Press **🎹 Piano tutorial** on any video (or the ✨ Easy button in PianoSense). Easy mode shows only the main melody on two big octaves, with a giant glowing **PRESS Z · C4** hint, combo counter, sparkles, and a dock that pulses to the beat. The companion cheers every 10-hit combo.
+- On the phone, open the **🎓 Tutorial** tab and **paste a song link** (or type a song name). The PC opens it with the piano tutorial, and the phone shows the same key to press live, with a glowing touch piano you can play on. Saved songs can be started as **Learn** or **Play** from the phone too.
 
 ### More features
 - 🎚 **Audio FX:** 5-band equalizer, presets (Bass, Vocal, Anime, Night, Cinema, Lo-fi), volume boost up to 250%.

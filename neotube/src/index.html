@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://i.ytimg.com https://yt3.ggpht.com; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://i.ytimg.com https://yt3.ggpht.com https://yt3.googleusercontent.com; style-src 'self' 'unsafe-inline'; script-src 'self'">
 <title>NeoTube X</title>
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -24,7 +24,7 @@
   <div id="perch" title="Companion's seat — drag the character to move it"></div>
   <form id="search" autocomplete="off">
     <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
-    <input id="q" placeholder="Search YouTube or paste a link…   (Ctrl+K)" spellcheck="false">
+    <input id="q" placeholder="Search via YouTube API or paste a link…   (Ctrl+K)" spellcheck="false">
     <kbd>⏎</kbd>
   </form>
   <canvas id="viz" width="180" height="30" title="Live audio spectrum"></canvas>
@@ -49,13 +49,12 @@
 <div id="main">
   <!-- ================= LEFT DOCK ================= -->
   <aside id="dock">
-    <button data-go="https://www.youtube.com/" class="active" title="Home"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"/></svg><span>Home</span></button>
-    <button data-go="https://www.youtube.com/feed/trending" title="Trending"><svg viewBox="0 0 24 24"><path d="M12 2c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-4-1-6 1-9z"/></svg><span>Hot</span></button>
-    <button data-go="https://www.youtube.com/feed/subscriptions" title="Subscriptions"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M6 4h12M10 11l5 2.5-5 2.5z"/></svg><span>Subs</span></button>
-    <button data-go="https://www.youtube.com/results?search_query=anime+ost+piano" title="Anime OST"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg><span>Music</span></button>
-    <button data-go="https://www.youtube.com/playlist?list=WL" title="Watch later"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg><span>Later</span></button>
-    <button data-go="https://www.youtube.com/feed/history" title="History"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 8v4l3 2"/></svg><span>History</span></button>
-    <button data-go="https://www.youtube.com/feed/you" title="You"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg><span>You</span></button>
+    <button data-view="home" class="active" title="Home"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"/></svg><span>Home</span></button>
+    <button data-view="watch" title="Now playing"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/></svg><span>Playing</span></button>
+    <button data-view="library" data-arg="history" title="History"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 8v4l3 2"/></svg><span>History</span></button>
+    <button data-view="library" data-arg="later" title="Watch later"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg><span>Later</span></button>
+    <button data-view="library" data-arg="follow" title="Channels you follow"><svg viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg><span>Follow</span></button>
+    <button data-view="library" data-arg="songs" title="Piano songs"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg><span>Songs</span></button>
     <div class="dock-spacer"></div>
     <div id="speed-pill" title="Playback speed (Ctrl+[ / Ctrl+])">1.00×</div>
     <button id="btn-timer" title="Sleep timer"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg><span id="timer-label">Sleep</span></button>
@@ -67,10 +66,14 @@
       <div class="boot-ring"></div>
       <div class="boot-text">INITIALIZING NEURAL STREAM…</div>
     </div>
-    <!-- webview is created by app.js once its preload path is known -->
-    <div id="explore" class="hidden">
-      <div class="ex-head"><div class="ex-title" id="ex-title">Explore</div><div class="ex-sub" id="ex-sub"></div><button class="btn ghost sm" id="ex-more">Load more</button><button class="x" id="ex-close">✕</button></div>
-      <div class="ex-grid" id="ex-grid"></div>
+    <!-- the app's own YouTube (Data API) interface -->
+    <div id="views"></div>
+    <!-- watch page: the player (webview, created by app.js) + API details -->
+    <div id="watch" class="hidden">
+      <div class="w-player" id="w-player">
+        <div class="w-float-ctl"><button id="w-expand" title="Back to the video">⤢</button><button id="w-close" title="Close player">✕</button></div>
+      </div>
+      <aside class="w-side" id="w-side"></aside>
     </div>
   </section>
 
@@ -164,6 +167,16 @@
           <div class="themes" id="themes"></div>
         </div>
         <label class="field color"><span>Accent colour</span><input type="color" id="l-accent"></label>
+        <div class="grid2">
+          <label class="field"><span>Card style</span><select id="u-cardStyle"><option value="glass">Glass</option><option value="neon">Neon edge</option><option value="holo">Holographic</option><option value="solid">Solid</option></select></label>
+          <label class="field"><span>Grid size</span><select id="u-density"><option value="compact">Compact</option><option value="cozy">Cozy</option><option value="large">Large</option></select></label>
+          <label class="field"><span>Background</span><select id="u-bg"><option value="grid">Cyber grid</option><option value="aurora">Aurora</option><option value="stars">Starfield</option><option value="off">Off</option></select></label>
+          <label class="field"><span>Font</span><select id="u-font"><option value="default">Clean</option><option value="tech">Tech mono</option><option value="round">Rounded</option></select></label>
+        </div>
+        <label class="field"><span>Card corner radius <em id="u-radius-v"></em></span><input type="range" id="u-radius" min="0" max="28" step="1"></label>
+        <label class="row switch"><span>Hero banner on Home</span><input type="checkbox" id="u-hero"><i></i></label>
+        <label class="row switch"><span>Show views &amp; date on cards</span><input type="checkbox" id="u-showStats"><i></i></label>
+        <div class="field"><span>Home sections <small>(drag order = click order)</small></span><div class="sec-pick" id="u-sections"></div></div>
         <label class="row switch"><span>Glass blur panels</span><input type="checkbox" id="l-glass"><i></i></label>
         <label class="row switch"><span>Ambient glow from video</span><input type="checkbox" id="l-ambient"><i></i></label>
         <label class="row switch"><span>Minimize to tray on close</span><input type="checkbox" id="l-tray"><i></i></label>
@@ -203,12 +216,7 @@
             <select id="api-region"><option>IN</option><option>US</option><option>JP</option><option>GB</option><option>BD</option><option>PK</option><option>NP</option><option>AE</option><option>CA</option><option>AU</option></select></label>
           <label class="field"><span>&nbsp;</span><button class="btn" id="api-test">Test key</button></label>
         </div>
-        <label class="row switch"><span>Use API for title-bar search</span><input type="checkbox" id="api-search"><i></i></label>
-        <div class="btn-row">
-          <button class="btn ghost" id="api-trending">🔥 Trending</button>
-          <button class="btn ghost" id="api-music">🎵 Top music</button>
-          <button class="btn ghost" id="api-anime">⚔ Anime OST</button>
-        </div>
+        <div class="btn-row"><button class="btn ghost" id="api-home">🏠 Open Home</button><button class="btn ghost" id="api-clear">🧹 Clear API cache</button></div>
         <p class="hint" id="api-status"></p>
         <p class="hint">Quota: about 100 searches/day on the free tier (trending is cheap). The key is stored only on this PC.</p>
       </div>
@@ -266,7 +274,8 @@
       <select id="p-range" title="Keys"><option value="49">49 keys</option><option value="61">61 keys</option><option value="88">88 keys</option></select>
       <label class="mini-range" title="Detection sensitivity">SENS<input type="range" id="p-sens" min="10" max="95"></label>
       <label class="mini-range" title="Piano volume">VOL<input type="range" id="p-vol" min="0" max="100"></label>
- <button class="btn ghost sm" id="p-echo" title="Piano plays along with whatever the song plays">🎹 Echo</button>
+ <button class="btn ghost sm" id="p-easy" title="Easy mode: 2 big octaves, melody only, giant PRESS display">✨ Easy</button>
+      <button class="btn ghost sm" id="p-echo" title="Piano plays along with whatever the song plays">🎹 Echo</button>
       <button class="btn ghost sm" id="p-rec" title="Record the song's notes — then play or learn it later without the video">⏺ Rec</button>
       <button class="btn ghost sm" id="p-songs" title="Saved songs: Play / Learn without the video">📚 Songs</button>
       <button class="btn ghost sm" id="p-scale" title="Highlight notes of the detected key">Scale</button>
@@ -294,6 +303,7 @@
 <div id="char-bubble"></div>
 
 <script src="piano.js"></script>
+<script src="neoui.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

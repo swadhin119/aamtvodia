@@ -230,6 +230,36 @@ function applySkin(accent) {
   `;
 }
 
+// ---------- Player-only mode: the app's own (API) UI does the browsing, the page is just the player ----------
+let playerOnly = false;
+const PLAYER_ONLY_CSS = `
+  html, body { overflow: hidden !important; background: #000 !important; }
+  #masthead-container, ytd-masthead, tp-yt-app-drawer, #guide, ytd-mini-guide-renderer, #secondary, #below, #chat, ytd-comments,
+  ytd-merch-shelf-renderer, #panels, ytd-engagement-panel-section-list-renderer, .ytp-chrome-top .ytp-chrome-top-buttons,
+  .ytp-ce-element, .ytp-pause-overlay, .ytp-endscreen-content, .ytp-youtube-button, .ytp-miniplayer-button, .ytp-size-button,
+  ytd-consent-bump-v2-lightbox, tp-yt-iron-overlay-backdrop, ytd-popup-container ytd-mealbar-promo-renderer { display: none !important; }
+  #movie_player, .html5-video-player { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483000 !important; background: #000 !important; }
+  .html5-video-container, .html5-video-container video { width: 100vw !important; height: 100vh !important; left: 0 !important; top: 0 !important; }
+  .html5-video-container video { object-fit: contain !important; }
+  .ytp-chrome-bottom { left: 12px !important; width: calc(100vw - 24px) !important; }
+  .ytp-progress-bar-container, .ytp-chapters-container, .ytp-chapter-hover-container { width: 100% !important; }
+  ytd-app { --ytd-masthead-height: 0px !important; } #page-manager { margin-top: 0 !important; }
+`;
+function applyPlayerOnly() {
+  styleEl('neo-player-only').textContent = playerOnly ? PLAYER_ONLY_CSS : '';
+  window.dispatchEvent(new Event('resize'));
+}
+setInterval(() => { if (playerOnly && !document.getElementById('neo-player-only')) applyPlayerOnly(); }, 1500);
+// tell the host when a video ends so the app's own queue can play the next one
+let endedSent = false;
+setInterval(() => {
+  const v = mainVideo(); if (!v || !v.duration || document.querySelector('.ad-showing')) return;
+  const ended = v.ended || (v.paused && v.currentTime >= v.duration - 0.6);
+  if (ended && !endedSent) { endedSent = true; ipcRenderer.sendToHost('ended', videoId()); }
+  if (!ended) endedSent = false;
+}, 700);
+window.addEventListener('resize', () => {});
+
 // ---------- Commands from the host ----------
 let lastFocus = null, lastAccent = null;
 let pianoCodes = null; // when the piano is open, these keys play notes instead of YouTube shortcuts
@@ -266,6 +296,7 @@ ipcRenderer.on('cmd', (_e, c) => {
     case 'sbcfg': sb = { ...sb, ...c.value }; markersKey = ''; if (!sb.markers) clearMarkers(); break;
     case 'seekTo': if (v) { v.currentTime = c.value; const sg = segs.find(x => Math.abs(x.segment[0] - c.value) < 0.5); if (sg) sg.done = true; } break;
     case 'accent': lastAccent = c.value; applySkin(c.value); break;
+    case 'playerOnly': playerOnly = !!c.value; applyPlayerOnly(); break;
   }
 });
 
