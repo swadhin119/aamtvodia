@@ -20,7 +20,7 @@
   // ---------------- webview ----------------
   let ready = false;
   const cmd = (type, extra = {}) => { if (ready) try { yt.send('cmd', { type, ...extra }); } catch {} };
-  const pushPageSettings = () => { cmd('piano', { value: piano && piano.open ? window.PianoSense.CODES : null }); cmd('fx', { value: S.fx }); cmd('focus', { value: S.focus }); cmd('accent', { value: S.accent }); cmd('sens', { value: S.piano.sensitivity }); };
+  const pushPageSettings = () => { cmd('piano', { value: piano && piano.open ? window.PianoSense.CODES : null }); cmd('fx', { value: S.fx }); cmd('focus', { value: S.focus }); cmd('accent', { value: S.accent }); cmd('sens', { value: S.piano.sensitivity }); cmd('sbcfg', { value: S.sponsor }); };
   yt.addEventListener('dom-ready', () => { ready = true; pushPageSettings(); setTimeout(() => $('#boot').classList.add('gone'), 300); });
   yt.addEventListener('did-navigate-in-page', e => { updateDock(e.url); pushPageSettings(); });
   yt.addEventListener('did-navigate', e => { updateDock(e.url); });
@@ -39,6 +39,7 @@
     e.preventDefault();
     const q = $('#q').value.trim(); if (!q) return;
     if (/^(https?:\/\/)?(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(q)) yt.loadURL(q.startsWith('http') ? q : 'https://' + q);
+    else if (S.api.key && S.api.search) apiSearch(q);
     else yt.loadURL('https://www.youtube.com/results?search_query=' + encodeURIComponent(q));
     $('#q').blur();
   };
@@ -70,12 +71,24 @@
       }
       case 'key': piano.key_(d.code, d.down, d.repeat); break;
       case 'hotkey': hotkey(d.code, d.shift); break;
+      case 'video': onVideo(d); break;
+      case 'skipped': {
+        sbStats.count++; sbStats.saved += d.to - d.from; showSbStats();
+        lastSkip = d; toast(`⏭ Skipped ${SB_CATS[d.category]?.[0] || d.category} (${Math.round(d.to - d.from)}s) — click to undo`, 3500);
+        if (Math.random() < 0.5) neo.charSay(pick(['Sponsor slashed! ⚔', 'Skipped that for you 😎', 'No ads on my watch!']));
+        break;
+      }
+      case 'segment': lastSkip = d; toast(`${SB_CATS[d.category]?.[0] || d.category} segment — click to skip ⏭`, 4000); lastSkip.offer = true; break;
       case 'ambient': if (S.ambient) document.documentElement.style.setProperty('--amb', d.join(',')); break;
       case 'shot': if (!d) return toast('No video frame to capture'); neo.saveScreenshot(d).then(f => { if (f) { toast('Frame saved → ' + f.split(/[\\/]/).slice(-2).join('/')); lastShot = f; } }); break;
     }
   });
   let lastShot = null;
-  $('#toast').onclick = () => lastShot && neo.showFile(lastShot);
+  let lastSkip = null;
+  $('#toast').onclick = () => {
+    if (lastSkip) { cmd('seekTo', { value: lastSkip.offer ? lastSkip.to : lastSkip.from }); lastSkip = null; $('#toast').classList.remove('show'); return; }
+    lastShot && neo.showFile(lastShot);
+  };
   $('#btn-shot').onclick = () => cmd('shot');
   const pick = a => a[Math.floor(Math.random() * a.length)];
 
@@ -107,7 +120,8 @@
   })();
 
   // ---------------- piano ----------------
-  const piano = new window.PianoSense({ onSettings: p => save(p), toast, onSensitivity: v => cmd('sens', { value: v }) });
+  const piano = new window.PianoSense({ onSettings: p => save(p), toast, onSensitivity: v => cmd('sens', { value: v }),
+    getTitle: () => player.title || '', onSongStart: () => { if (!player.paused) cmd('pause'); } });
   piano.applySettings(S.piano);
   const togglePiano = (v = !piano.open) => { piano.show(v); cmd('piano', { value: v ? window.PianoSense.CODES : null }); $('#btn-piano').classList.toggle('on', v); if (v) toast('PianoSense on — play a song, glowing keys show what to press'); };
   $('#btn-piano').onclick = () => togglePiano();
@@ -227,6 +241,107 @@
   $('#l-ambient').onchange = async e => { await save({ ambient: e.target.checked }); applyLook(); };
   $('#l-tray').onchange = async e => { await save({ closeToTray: e.target.checked }); };
   applyLook();
+
+  // ---------------- SponsorBlock ----------------
+  const SB_CATS = {
+    sponsor: ['Sponsor', '#00d400'], selfpromo: ['Self-promo', '#ffff00'], interaction: ['Like/Subscribe reminder', '#cc00ff'], intro: ['Intro', '#00ffff'],
+    outro: ['Endcards / credits', '#0202ed'], preview: ['Preview / recap', '#008fd6'], music_offtopic: ['Non-music part', '#ff9900'], filler: ['Filler / tangent', '#7300ff']
+  };
+  const sbStats = { count: 0, saved: 0 };
+  const showSbStats = () => { $('#sb-stats').textContent = sbStats.count ? `${sbStats.count} segments skipped this session · ${Math.round(sbStats.saved / 60 * 10) / 10} min saved` : 'Nothing skipped yet.'; };
+  async function onVideo(id) {
+    if (!S.sponsor.enabled || !S.sponsor.categories.length) return;
+    const segs = await neo.sbSegments(id, S.sponsor.categories);
+    cmd('segments', { value: { id, segs } });
+    if (segs.length) toast(`SponsorBlock: ${segs.length} segment${segs.length > 1 ? 's' : ''} found on this video`);
+  }
+  Object.entries(SB_CATS).forEach(([k, [label, col]]) => {
+    const l = document.createElement('label'); l.className = 'sb-cat';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.dataset.cat = k;
+    const sw = document.createElement('i'); sw.style.background = col;
+    l.append(cb, sw, label); $('#sb-cats').appendChild(l);
+    cb.onchange = async () => { await save({ sponsor: { categories: $$('#sb-cats input:checked').map(x => x.dataset.cat) } }); };
+  });
+  function fillSb() {
+    $('#sb-enabled').checked = S.sponsor.enabled; $('#sb-auto').checked = S.sponsor.auto; $('#sb-markers').checked = S.sponsor.markers;
+    $$('#sb-cats input').forEach(cb => cb.checked = S.sponsor.categories.includes(cb.dataset.cat));
+  }
+  [['enabled', '#sb-enabled'], ['auto', '#sb-auto'], ['markers', '#sb-markers']].forEach(([k, sel]) => $(sel).onchange = async e => { await save({ sponsor: { [k]: e.target.checked } }); cmd('sbcfg', { value: S.sponsor }); });
+  fillSb();
+
+  // ---------------- YouTube Data API v3: explore grid ----------------
+  const fmtNum = n => { n = +n || 0; return n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : String(n); };
+  const fmtDur = iso => { const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(iso || ''); if (!m) return ''; const [h, mi, se] = [+m[1] || 0, +m[2] || 0, +m[3] || 0]; return (h ? h + ':' + String(mi).padStart(2, '0') : mi) + ':' + String(se).padStart(2, '0'); };
+  const ago = d => { const s = (Date.now() - new Date(d)) / 1000; const u = [[31536000, 'year'], [2592000, 'month'], [86400, 'day'], [3600, 'hour'], [60, 'minute']]; for (const [k, n] of u) if (s >= k) { const v = Math.floor(s / k); return `${v} ${n}${v > 1 ? 's' : ''} ago`; } return 'just now'; };
+  let exState = null;
+  function openExplore(title, sub) {
+    $('#explore').classList.remove('hidden'); $('#ex-title').innerHTML = ''; $('#ex-title').append(title); $('#ex-sub').textContent = sub || '';
+    $('#ex-grid').replaceChildren(Object.assign(document.createElement('div'), { className: 'ex-empty', textContent: 'Loading from YouTube API…' }));
+  }
+  $('#ex-close').onclick = () => $('#explore').classList.add('hidden');
+  $('#ex-more').onclick = () => exState && exState.next && exState.load(exState.next, true);
+  async function renderVideos(items, append) {
+    const grid = $('#ex-grid'); if (!append) grid.replaceChildren();
+    if (!items.length && !append) grid.append(Object.assign(document.createElement('div'), { className: 'ex-empty', textContent: 'No results.' }));
+    items.forEach((v, i) => {
+      const sn = v.snippet || {}, st = v.statistics || {}, id = typeof v.id === 'string' ? v.id : v.id.videoId;
+      const card = document.createElement('div'); card.className = 'card'; card.style.animationDelay = (i * 25) + 'ms';
+      const th = document.createElement('div'); th.className = 'th';
+      const img = document.createElement('img'); img.loading = 'lazy'; img.src = (sn.thumbnails?.high || sn.thumbnails?.medium || sn.thumbnails?.default || {}).url || ''; th.append(img);
+      if (v.contentDetails) th.append(Object.assign(document.createElement('span'), { className: 'dur', textContent: fmtDur(v.contentDetails.duration) }));
+      const meta = document.createElement('div'); meta.className = 'meta';
+      meta.append(Object.assign(document.createElement('div'), { className: 't', textContent: decode(sn.title || '') }),
+        Object.assign(document.createElement('div'), { className: 'c', textContent: `${sn.channelTitle || ''} · ${sn.publishedAt ? ago(sn.publishedAt) : ''}` }));
+      if (st.viewCount) meta.append(Object.assign(document.createElement('div'), { className: 'st', textContent: `👁 ${fmtNum(st.viewCount)}   👍 ${fmtNum(st.likeCount)}   💬 ${fmtNum(st.commentCount)}` }));
+      card.append(th, meta);
+      card.onclick = () => { $('#explore').classList.add('hidden'); yt.loadURL('https://www.youtube.com/watch?v=' + id); };
+      grid.append(card);
+    });
+  }
+  const decode = t => { const d = document.createElement('textarea'); d.innerHTML = t; return d.value; };
+  const apiErr = e => { $('#ex-grid').replaceChildren(Object.assign(document.createElement('div'), { className: 'ex-empty', textContent: '⚠ ' + e })); };
+  async function withDetails(ids) {
+    if (!ids.length) return [];
+    const r = await neo.ytApi('videos', { part: 'snippet,statistics,contentDetails', id: ids.join(','), maxResults: 50 });
+    if (r.error) return [];
+    const byId = new Map(r.items.map(x => [x.id, x])); return ids.map(i => byId.get(i)).filter(Boolean);
+  }
+  function apiSearch(q) {
+    const t = document.createElement('span'); t.append('SEARCH '); t.append(Object.assign(document.createElement('b'), { textContent: q }));
+    openExplore(t, 'via YouTube Data API');
+    exState = { load: async (pageToken, append) => {
+      const r = await neo.ytApi('search', { part: 'snippet', q, type: 'video', maxResults: 24, regionCode: S.api.region, ...(pageToken ? { pageToken } : {}) });
+      if (r.error) return apiErr(r.error);
+      exState.next = r.nextPageToken; renderVideos(await withDetails(r.items.map(x => x.id.videoId)), append);
+    } };
+    exState.load();
+  }
+  function apiChart(label, categoryId) {
+    const t = document.createElement('span'); t.append(label + ' '); t.append(Object.assign(document.createElement('b'), { textContent: S.api.region }));
+    openExplore(t, 'Most popular right now · YouTube Data API');
+    exState = { load: async (pageToken, append) => {
+      const r = await neo.ytApi('videos', { part: 'snippet,statistics,contentDetails', chart: 'mostPopular', regionCode: S.api.region, maxResults: 24, ...(categoryId ? { videoCategoryId: categoryId } : {}), ...(pageToken ? { pageToken } : {}) });
+      if (r.error) return apiErr(r.error);
+      exState.next = r.nextPageToken; renderVideos(r.items, append);
+    } };
+    exState.load();
+  }
+  $('#api-key').value = S.api.key; $('#api-region').value = S.api.region; $('#api-search').checked = S.api.search;
+  $('#api-key').addEventListener('change', async e => { await save({ api: { key: e.target.value.trim() } }); $('#api-status').textContent = S.api.key ? 'Key saved.' : 'Key removed.'; });
+  $('#api-region').onchange = e => save({ api: { region: e.target.value } });
+  $('#api-search').onchange = e => save({ api: { search: e.target.checked } });
+  $('#api-test').onclick = async () => {
+    await save({ api: { key: $('#api-key').value.trim() } });
+    $('#api-status').textContent = 'Testing…';
+    const r = await neo.ytApi('videos', { part: 'id', chart: 'mostPopular', maxResults: 1, regionCode: S.api.region });
+    $('#api-status').textContent = r.error ? '❌ ' + r.error : '✅ Connected! Search in the title bar now uses the API.';
+  };
+  $('#api-trending').onclick = () => apiChart('TRENDING');
+  $('#api-music').onclick = () => apiChart('TOP MUSIC', '10');
+  $('#api-anime').onclick = () => apiSearch('anime ost piano');
+  // Dock "Hot" uses the API grid when a key is set
+  const hotBtn = $('#dock [data-go$="trending"]');
+  if (hotBtn) hotBtn.onclick = () => S.api.key ? apiChart('TRENDING') : yt.loadURL(hotBtn.dataset.go);
 
   // ---------------- focus + sleep timer ----------------
   ['shorts', 'comments', 'sidebar'].forEach(k => {

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://i.ytimg.com https://yt3.ggpht.com; style-src 'self' 'unsafe-inline'; script-src 'self'">
 <title>NeoTube X</title>
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -66,6 +66,10 @@
       <div class="boot-text">INITIALIZING NEURAL STREAM…</div>
     </div>
     <!-- webview is created by app.js once its preload path is known -->
+    <div id="explore" class="hidden">
+      <div class="ex-head"><div class="ex-title" id="ex-title">Explore</div><div class="ex-sub" id="ex-sub"></div><button class="btn ghost sm" id="ex-more">Load more</button><button class="x" id="ex-close">✕</button></div>
+      <div class="ex-grid" id="ex-grid"></div>
+    </div>
   </section>
 
   <!-- ================= SIDE PANEL ================= -->
@@ -76,6 +80,8 @@
         <button data-tab="fx">Audio FX</button>
         <button data-tab="look">Look</button>
         <button data-tab="focus">Focus</button>
+        <button data-tab="sb">SponsorBlock</button>
+        <button data-tab="api">API</button>
         <button data-tab="keys">Keys</button>
       </div>
       <button class="x" id="panel-close">✕</button>
@@ -172,6 +178,35 @@
         </div>
       </div>
 
+      <!-- SponsorBlock -->
+      <div class="tab hidden" data-tab="sb">
+        <p class="hint">Skips sponsor reads and other segments marked by the SponsorBlock community. Only a 4-character hash of the video ID is sent, never your account.</p>
+        <label class="row switch"><span>Enable SponsorBlock</span><input type="checkbox" id="sb-enabled"><i></i></label>
+        <label class="row switch"><span>Skip automatically <small>(off = just notify)</small></span><input type="checkbox" id="sb-auto"><i></i></label>
+        <label class="row switch"><span>Show coloured segments on the progress bar</span><input type="checkbox" id="sb-markers"><i></i></label>
+        <div class="field"><span>Segments to skip</span><div class="sb-cats" id="sb-cats"></div></div>
+        <div class="field"><span>Stats</span><div class="hint" id="sb-stats">Nothing skipped yet.</div></div>
+      </div>
+
+      <!-- API -->
+      <div class="tab hidden" data-tab="api">
+        <p class="hint">Connect the official <b>YouTube Data API v3</b> for a futuristic search &amp; trending grid with views, likes and durations. Free key: Google Cloud Console → New project → enable “YouTube Data API v3” → Credentials → Create API key.</p>
+        <label class="field"><span>API key</span><input type="password" id="api-key" class="txt" placeholder="AIza…" spellcheck="false"></label>
+        <div class="grid2">
+          <label class="field"><span>Region (trending)</span>
+            <select id="api-region"><option>IN</option><option>US</option><option>JP</option><option>GB</option><option>BD</option><option>PK</option><option>NP</option><option>AE</option><option>CA</option><option>AU</option></select></label>
+          <label class="field"><span>&nbsp;</span><button class="btn" id="api-test">Test key</button></label>
+        </div>
+        <label class="row switch"><span>Use API for title-bar search</span><input type="checkbox" id="api-search"><i></i></label>
+        <div class="btn-row">
+          <button class="btn ghost" id="api-trending">🔥 Trending</button>
+          <button class="btn ghost" id="api-music">🎵 Top music</button>
+          <button class="btn ghost" id="api-anime">⚔ Anime OST</button>
+        </div>
+        <p class="hint" id="api-status"></p>
+        <p class="hint">Quota: about 100 searches/day on the free tier (trending is cheap). The key is stored only on this PC.</p>
+      </div>
+
       <!-- Keys -->
       <div class="tab hidden" data-tab="keys">
         <table class="keys">
@@ -211,16 +246,28 @@
       <select id="p-range" title="Keys"><option value="49">49 keys</option><option value="61">61 keys</option><option value="88">88 keys</option></select>
       <label class="mini-range" title="Detection sensitivity">SENS<input type="range" id="p-sens" min="10" max="95"></label>
       <label class="mini-range" title="Piano volume">VOL<input type="range" id="p-vol" min="0" max="100"></label>
+ <button class="btn ghost sm" id="p-echo" title="Piano plays along with whatever the song plays">🎹 Echo</button>
+      <button class="btn ghost sm" id="p-rec" title="Record the song's notes — then play or learn it later without the video">⏺ Rec</button>
+      <button class="btn ghost sm" id="p-songs" title="Saved songs: Play / Learn without the video">📚 Songs</button>
       <button class="btn ghost sm" id="p-scale" title="Highlight notes of the detected key">Scale</button>
       <button class="btn ghost sm" id="p-copy" title="Copy detected notes as a sheet">Copy notes</button>
       <button class="btn ghost sm" id="p-clear">Clear</button>
       <button class="x" id="p-close">✕</button>
     </div>
   </div>
-  <div id="p-roll-wrap"><canvas id="p-roll"></canvas></div>
+  <div id="p-roll-wrap"><canvas id="p-roll"></canvas>
+    <div id="p-player" class="hidden">
+      <span id="pl-mode">▶ PLAY</span><b id="pl-name"></b><span id="pl-time">0:00 / 0:00</span>
+      <button class="btn ghost sm" id="pl-pause" title="Pause / resume">⏸</button>
+      <button class="btn ghost sm" id="pl-stop" title="Stop">⏹</button>
+      <select id="pl-speed" title="Speed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option></select>
+      <span id="pl-hint"></span>
+    </div>
+  </div>
+  <div id="p-pop" class="pop hidden"></div>
   <div id="p-sheet" title="Detected melody — play these keys"></div>
   <div id="p-keys-wrap"><canvas id="p-keys"></canvas></div>
-  <div class="octave-hint">PC keyboard plays <b id="p-oct">C4–B5</b> · ← → to shift octave · glowing keys = what the song is playing now</div>
+  <div class="octave-hint">PC keyboard plays <b id="p-oct">C4–B5</b> · ← → shift octave · <b>right-click a key to name it</b> · ⏺ Rec a song, then 📚 Songs to play it without the video</div>
 </section>
 
 <div id="toast"></div>

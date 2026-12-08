@@ -25,6 +25,23 @@ A futuristic YouTube desktop app for PC with a **3D anime companion** that sits 
 - **Falling-note roll** and a **note sheet**. "Copy notes" copies the melody as text, e.g. `C4(Z) E4(C) G4(B)`.
 - **Play-along:** play on the PC keyboard or with the mouse (Grand, E-Piano, Neon synth, Organ). You score points when your note matches the song.
 
+### 🎼 Songs on the piano — play them without the video
+- **🎹 Echo:** the built-in piano plays along with whatever the YouTube song plays.
+- **⏺ Rec:** records the song's notes while it plays (and anything you play), then saves it under a name.
+- **📚 Songs → ▶ Play:** the piano plays the saved song on its own, with notes falling onto the keys. No YouTube needed.
+- **📚 Songs → 🎓 Learn:** waits for you to press each glowing key (any octave), shows the PC key in **PRESS**, and keeps score. Speed 0.5×–1.5×.
+- **Name every key:** right-click any key and give it your own name (e.g. "Dil"). The name shows on the key, in the note sheet and in PRESS.
+- Share songs: ⧉ copies a song as JSON, **Import** adds it on another PC.
+
+### ⏭ SponsorBlock
+- Automatically skips sponsor reads, self-promo and like/subscribe reminders (intro, outro, preview, filler and non-music parts are optional), using the community SponsorBlock database.
+- Coloured segments on the progress bar, a toast with **click to undo**, and a "minutes saved" counter.
+- Privacy: only the first 4 characters of the video ID's SHA-256 hash are sent.
+
+### 🔑 YouTube Data API v3
+- Settings → **API**: paste your free API key. Title-bar search then opens a futuristic results grid with views, likes, comments and duration. **Trending**, **Top music** and **Anime OST** grids per region. The dock's "Hot" button uses it too.
+- Get a key: Google Cloud Console → New project → enable "YouTube Data API v3" → Credentials → Create API key. The free quota allows about 100 searches a day.
+
 ### More features
 - 🎚 **Audio FX:** 5-band equalizer, presets (Bass, Vocal, Anime, Night, Cinema, Lo-fi), volume boost up to 250%.
 - 🎨 **Themes:** Cyber, Sakura, Crimson, Matrix, Void, Sunset. Custom accent colour (it also recolours YouTube's progress bar), glass blur, and an **ambient glow** that follows the video's colours.

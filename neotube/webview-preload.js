@@ -260,6 +260,9 @@ ipcRenderer.on('cmd', (_e, c) => {
     case 'sens': sensitivity = c.value; break;
     case 'focus': lastFocus = c.value; applyFocus(c.value); break;
     case 'piano': pianoCodes = c.value; break;
+    case 'segments': if (c.value.id === curVid) { segs = c.value.segs.map(x => ({ ...x, done: false })); markersKey = ''; } break;
+    case 'sbcfg': sb = { ...sb, ...c.value }; markersKey = ''; if (!sb.markers) clearMarkers(); break;
+    case 'seekTo': if (v) { v.currentTime = c.value; const sg = segs.find(x => Math.abs(x.segment[0] - c.value) < 0.5); if (sg) sg.done = true; } break;
     case 'accent': lastAccent = c.value; applySkin(c.value); break;
   }
 });
@@ -272,3 +275,56 @@ setInterval(sampleAmbient, 400);
 // YouTube is a SPA that can rebuild <head>; keep our styles alive
 setInterval(() => { if (lastFocus && !document.getElementById('neo-focus')) applyFocus(lastFocus); if (lastAccent && !document.getElementById('neo-skin')) applySkin(lastAccent); }, 2000);
 window.addEventListener('DOMContentLoaded', () => { hookVideos(); ipcRenderer.sendToHost('ready'); });
+
+// ---------- SponsorBlock: skip community-marked segments + progress-bar markers ----------
+const SB_COLORS = { sponsor: '#00d400', selfpromo: '#ffff00', interaction: '#cc00ff', intro: '#00ffff', outro: '#0202ed', preview: '#008fd6', music_offtopic: '#ff9900', filler: '#7300ff' };
+let curVid = null, segs = [], sb = { enabled: true, auto: true, markers: true }, markersKey = '';
+function videoId() {
+  try {
+    const u = new URL(location.href);
+    if (u.pathname === '/watch') return u.searchParams.get('v');
+    const m = u.pathname.match(/^\/(shorts|live)\/([\w-]{11})/); return m ? m[2] : null;
+  } catch { return null; }
+}
+function clearMarkers() { const w = document.getElementById('neo-sb'); if (w) w.remove(); markersKey = ''; }
+function drawMarkers() {
+  if (!sb.enabled || !sb.markers || !segs.length) return;
+  const bar = document.querySelector('.ytp-progress-bar'), v = mainVideo();
+  if (!bar || !v || !v.duration || !isFinite(v.duration) || document.querySelector('.ad-showing')) return;
+  const key = curVid + segs.length + Math.round(v.duration);
+  let wrap = document.getElementById('neo-sb');
+  if (wrap && wrap.parentElement === bar && key === markersKey) return;
+  if (wrap) wrap.remove();
+  wrap = document.createElement('div'); wrap.id = 'neo-sb';
+  wrap.style.cssText = 'position:absolute;left:0;right:0;top:0;bottom:0;pointer-events:none;z-index:40';
+  for (const sg of segs) {
+    const d = document.createElement('div');
+    d.style.cssText = `position:absolute;top:0;bottom:0;left:${sg.segment[0] / v.duration * 100}%;width:${Math.max(0.3, (sg.segment[1] - sg.segment[0]) / v.duration * 100)}%;background:${SB_COLORS[sg.category] || '#0f0'};opacity:.9`;
+    d.title = sg.category; wrap.appendChild(d);
+  }
+  bar.appendChild(wrap); markersKey = key;
+}
+function skipCheck() {
+  if (!sb.enabled || !segs.length || document.querySelector('.ad-showing')) return;
+  const v = mainVideo(); if (!v) return;
+  const t = v.currentTime;
+  for (const sg of segs) {
+    const [a, b] = sg.segment;
+    if (t < a - 0.5) sg.done = false; // re-arm when the user seeks back before it
+    if (!sg.done && t >= a && t < b - 0.3) {
+      sg.done = true;
+      if (sg.actionType === 'mute') continue;
+      if (sb.auto) { v.currentTime = b; ipcRenderer.sendToHost('skipped', { category: sg.category, from: a, to: b }); }
+      else ipcRenderer.sendToHost('segment', { category: sg.category, from: a, to: b });
+    }
+  }
+  // mute-type segments
+  const mute = segs.some(sg => sg.actionType === 'mute' && t >= sg.segment[0] && t < sg.segment[1]);
+  if (mute !== !!v.__neoMuted) { v.__neoMuted = mute; v.muted = mute; }
+}
+setInterval(() => {
+  const id = videoId();
+  if (id !== curVid) { curVid = id; segs = []; clearMarkers(); if (id) ipcRenderer.sendToHost('video', id); }
+  drawMarkers();
+}, 700);
+setInterval(skipCheck, 200);

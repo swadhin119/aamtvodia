@@ -19,5 +19,12 @@ contextBridge.exposeInMainWorld('neo', {
   readModel: (p) => ipcRenderer.invoke('read-model', p),
   saveScreenshot: (dataUrl) => ipcRenderer.invoke('save-screenshot', dataUrl),
   showFile: (f) => ipcRenderer.send('show-file', f),
+  ytApi: (endpoint, params) => ipcRenderer.invoke('yt-api', { endpoint, params }),
+  sbSegments: (id, categories) => ipcRenderer.invoke('sb-segments', { id, categories }),
+  songs: {
+    list: () => ipcRenderer.invoke('songs:list'),
+    save: (song) => ipcRenderer.invoke('songs:save', song),
+    remove: (id) => ipcRenderer.invoke('songs:delete', id)
+  },
   on
 });

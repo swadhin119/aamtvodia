@@ -1,6 +1,7 @@
 // NeoTube X — main process
 // Futuristic YouTube desktop client with a 3D anime companion, piano trainer & audio FX.
-const { app, BrowserWindow, ipcMain, screen, globalShortcut, Tray, Menu, nativeImage, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, globalShortcut, Tray, Menu, nativeImage, shell, dialog, net } = require('electron');
+const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 
@@ -19,7 +20,9 @@ const DEFAULTS = {
     pattern: 'wave', hairStyle: 'spiky', blade: '#3fb8ff', accessory: 'mask', element: 'water',
     animSpeed: 1, reactMusic: true, speech: true, followCursor: true, customModel: null
   },
-  piano: { labels: 'both', range: 61, sensitivity: 55, instrument: 'grand', volume: 70 }
+  piano: { labels: 'both', range: 61, sensitivity: 55, instrument: 'grand', volume: 70, echo: false, keyNames: {} },
+  api: { key: '', region: 'IN', search: true },
+  sponsor: { enabled: true, auto: true, markers: true, categories: ['sponsor', 'selfpromo', 'interaction'] }
 };
 
 let settings = loadSettings();
@@ -249,6 +252,54 @@ ipcMain.handle('save-screenshot', async (_e, dataUrl) => {
   } catch (e) { return null; }
 });
 ipcMain.on('show-file', (_e, f) => shell.showItemInFolder(f));
+// ---------------- YouTube Data API v3 (user's own key) ----------------
+const API_ENDPOINTS = new Set(['search', 'videos', 'channels', 'playlistItems', 'videoCategories']);
+ipcMain.handle('yt-api', async (_e, { endpoint, params }) => {
+  const key = (settings.api && settings.api.key || '').trim();
+  if (!key) return { error: 'Add your YouTube API key in Settings → API first.' };
+  if (!API_ENDPOINTS.has(endpoint)) return { error: 'Unsupported endpoint' };
+  try {
+    const qs = new URLSearchParams({ ...params, key });
+    const r = await net.fetch(`https://www.googleapis.com/youtube/v3/${endpoint}?${qs}`);
+    const j = await r.json();
+    if (!r.ok) return { error: (j.error && j.error.message) || ('HTTP ' + r.status) };
+    return j;
+  } catch (e) { return { error: e.message }; }
+});
+
+// ---------------- SponsorBlock (privacy-preserving hash-prefix lookup) ----------------
+const sbCache = new Map();
+ipcMain.handle('sb-segments', async (_e, { id, categories }) => {
+  if (!/^[\w-]{11}$/.test(id || '')) return [];
+  const ck = id + '|' + categories.join(',');
+  if (sbCache.has(ck)) return sbCache.get(ck);
+  try {
+    const prefix = crypto.createHash('sha256').update(id).digest('hex').slice(0, 4);
+    const url = `https://sponsor.ajay.app/api/skipSegments/${prefix}?categories=${encodeURIComponent(JSON.stringify(categories))}&actionTypes=${encodeURIComponent('["skip","mute"]')}`;
+    const r = await net.fetch(url);
+    if (r.status === 404) { sbCache.set(ck, []); return []; }
+    if (!r.ok) return [];
+    const arr = await r.json();
+    const hit = (arr || []).find(v => v.videoID === id);
+    const segs = hit ? hit.segments.map(sg => ({ segment: sg.segment, category: sg.category, UUID: sg.UUID, actionType: sg.actionType })) : [];
+    sbCache.set(ck, segs);
+    return segs;
+  } catch (e) { return []; }
+});
+
+// ---------------- Saved piano songs ----------------
+const SONGS_FILE = () => path.join(app.getPath('userData'), 'songs.json');
+const readSongs = () => { try { return JSON.parse(fs.readFileSync(SONGS_FILE(), 'utf8')); } catch { return []; } };
+const writeSongs = list => { fs.mkdirSync(path.dirname(SONGS_FILE()), { recursive: true }); fs.writeFileSync(SONGS_FILE(), JSON.stringify(list)); return list; };
+ipcMain.handle('songs:list', () => readSongs());
+ipcMain.handle('songs:save', (_e, song) => {
+  const list = readSongs();
+  const i = list.findIndex(x => x.id === song.id);
+  if (i >= 0) list[i] = song; else list.unshift(song);
+  return writeSongs(list);
+});
+ipcMain.handle('songs:delete', (_e, id) => writeSongs(readSongs().filter(x => x.id !== id)));
+
 ipcMain.handle('webview-preload', () => 'file://' + path.join(__dirname, 'webview-preload.js').replace(/\\/g, '/'));
 
 // ---------------- Tray + shortcuts ----------------

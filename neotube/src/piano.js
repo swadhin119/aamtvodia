@@ -34,6 +34,10 @@
       this.lastDominant = null; this.sheetNotes = [];
       this.score = 0; this.combo = 0;
       this.open = false; this.ctx = null;
+      this.keyNames = {};          // midi -> custom name given by the user
+      this.echo = false; this.echoVoices = new Map(); // piano plays the detected notes live
+      this.rec = null;             // recording of the song's notes
+      this.player = null;          // saved-song playback / practice
       this.bindUI();
       new ResizeObserver(() => this.layout()).observe(this.keysCanvas.parentElement);
       new ResizeObserver(() => this.layout()).observe(this.rollCanvas.parentElement);
@@ -48,13 +52,16 @@
       document.getElementById('p-inst').value = this.instrument;
       document.getElementById('p-sens').value = p.sensitivity ?? 55;
       document.getElementById('p-vol').value = p.volume ?? 70;
+      this.keyNames = { ...(p.keyNames || {}) };
+      this.echo = !!p.echo; document.getElementById('p-echo').classList.toggle('on', this.echo);
       this.layout();
     }
 
     bindUI() {
       const save = () => this.opts.onSettings({ piano: {
         labels: this.labels, range: this.range, instrument: this.instrument,
-        sensitivity: +document.getElementById('p-sens').value, volume: Math.round(this.volume * 100) } });
+        sensitivity: +document.getElementById('p-sens').value, volume: Math.round(this.volume * 100), echo: this.echo } });
+      this.saveSettings = save;
       document.getElementById('p-labels').onchange = e => { this.labels = e.target.value; save(); };
       document.getElementById('p-range').onchange = e => { this.range = +e.target.value; this.layout(); save(); };
       document.getElementById('p-inst').onchange = e => { this.instrument = e.target.value; save(); this.preview(); };
@@ -66,6 +73,21 @@
         const txt = this.sheetNotes.map(n => `${nameOf(n)}${this.pcKey(n) ? '(' + this.pcKey(n) + ')' : ''}`).join(' ');
         navigator.clipboard.writeText(txt || '').then(() => this.opts.toast(txt ? 'Notes copied — paste them anywhere to practise' : 'No notes detected yet'));
       };
+
+      document.getElementById('p-echo').onclick = e => {
+        this.echo = !this.echo; e.target.classList.toggle('on', this.echo); save();
+        if (!this.echo) [...this.echoVoices.keys()].forEach(m => this.echoOff(m));
+        this.opts.toast(this.echo ? 'Echo on — the piano now plays along with the song' : 'Echo off');
+      };
+      document.getElementById('p-rec').onclick = () => this.rec ? this.stopRec() : this.startRec();
+      document.getElementById('p-songs').onclick = () => this.popOpen === 'songs' ? this.closePop() : this.showSongs();
+      document.getElementById('pl-pause').onclick = () => this.pauseSong();
+      document.getElementById('pl-stop').onclick = () => this.stopSong();
+      document.getElementById('pl-speed').onchange = e => { if (this.player) this.player.speed = +e.target.value; };
+      this.keysCanvas.addEventListener('contextmenu', e => {
+        e.preventDefault(); const r = this.keysCanvas.getBoundingClientRect(); const m = this.hit(e.clientX - r.left, e.clientY - r.top);
+        if (m != null) this.renameKey(m, e.clientX);
+      });
 
       // Mouse play
       const kc = this.keysCanvas;
@@ -140,8 +162,11 @@
       const now = performance.now();
       const next = new Map((f.notes || []).map(n => [n.m, n.v]));
       // roll segments
-      for (const [m] of next) if (!this.openSeg.has(m)) { const s = { m, t0: now, t1: null }; this.segments.push(s); this.openSeg.set(m, s); }
-      for (const [m, s] of this.openSeg) if (!next.has(m)) { s.t1 = now; this.openSeg.delete(m); }
+      for (const [m] of next) if (!this.openSeg.has(m)) {
+        const s = { m, t0: now, t1: null }; this.segments.push(s); this.openSeg.set(m, s);
+        this.recOn(m, 'song'); if (this.echo && !this.player) this.echoOn(m, next.get(m));
+      }
+      for (const [m, s] of this.openSeg) if (!next.has(m)) { s.t1 = now; this.openSeg.delete(m); this.recOff(m, 'song'); this.echoOff(m); }
       this.detected = next;
 
       // dominant note + PC key guide
@@ -149,8 +174,7 @@
       if (f.pitch) {
         const m = f.pitch.midi;
         noteEl.textContent = `${nameOf(m)} · ${f.pitch.hz}Hz`;
-        const k = this.pcKey(m);
-        pressEl.textContent = k ? k : (m < this.base ? '← shift' : 'shift →');
+        if (!this.player) { const k = this.pcKey(m); pressEl.textContent = (k ? k : (m < this.base ? '← shift' : 'shift →')) + (this.keyNames[m] ? ' · ' + this.keyNames[m] : ''); }
         document.getElementById('p-cents').textContent = (f.pitch.cents > 0 ? '+' : '') + f.pitch.cents + '¢';
         document.getElementById('p-needle').style.left = (50 + f.pitch.cents) + '%';
         if (m !== this.lastDominant) this.pushSheet(m);
@@ -167,7 +191,8 @@
       this.sheetNotes.push(m); if (this.sheetNotes.length > 400) this.sheetNotes.shift();
       const el = document.createElement('span'); el.className = 'n new';
       const k = this.pcKey(m);
-      el.innerHTML = `${nameOf(m)}${k ? `<b>${k}</b>` : ''}`;
+      el.textContent = (this.keyNames[m] ? this.keyNames[m] + ' ' : '') + nameOf(m);
+      if (k) { const b = document.createElement('b'); b.textContent = k; el.appendChild(b); }
       this.sheet.querySelectorAll('.new').forEach(n => n.classList.remove('new'));
       this.sheet.appendChild(el);
       while (this.sheet.children.length > 60) this.sheet.firstChild.remove();
@@ -205,10 +230,10 @@
       if (this.ctx.state !== 'running') this.ctx.resume();
       return this.ctx;
     }
-    voice(m) {
+    voice(m, gainMul = 1) {
       const ctx = this.audio(), t = ctx.currentTime, f = 440 * Math.pow(2, (m - 69) / 12);
       const out = ctx.createGain(); out.gain.value = 0; out.connect(this.master);
-      const v = this.volume * (m < 48 ? 0.5 : 0.36);
+      const v = this.volume * gainMul * (m < 48 ? 0.5 : 0.36);
       const oscs = [];
       const osc = (type, freq, gain, det = 0) => { const o = ctx.createOscillator(); o.type = type; o.frequency.value = freq; o.detune.value = det; const g = ctx.createGain(); g.gain.value = gain; o.connect(g); oscs.push(o); return g; };
       let sustain = false;
@@ -236,9 +261,13 @@
       if (this.userDown.has(m)) return;
       const vc = this.voice(m); this.userDown.set(m, vc);
       const s = { m, t0: performance.now(), t1: null, user: true }; this.segments.push(s); vc.seg = s;
-      // play-along scoring: does it match what the song is playing right now?
-      const hit = [...this.detected.keys()].some(d => d % 12 === m % 12);
-      if (this.detected.size) {
+      this.recOn(m, 'you');
+      const P = this.player;
+      if (P && P.mode === 'practice') { this.practiceHit(m); return; }
+      // play-along scoring: does it match what the song (or the saved song) is playing right now?
+      const target = P ? [...P.active.keys()] : [...this.detected.keys()];
+      const hit = target.some(d => d % 12 === m % 12);
+      if (target.length) {
         if (hit) { this.combo++; this.score += 10 * Math.min(5, this.combo); this.flash = { m, t: performance.now(), ok: true }; }
         else { this.combo = 0; this.flash = { m, t: performance.now(), ok: false }; }
         this.updateScore();
@@ -247,15 +276,195 @@
     noteOff(m) {
       const vc = this.userDown.get(m); if (!vc) return; this.userDown.delete(m);
       vc.seg.t1 = performance.now();
+      this.recOff(m, 'you');
+      this.release(vc);
+    }
+    release(vc) {
       const t = this.ctx.currentTime, rel = vc.sustain ? 0.25 : 0.35;
       vc.out.gain.cancelScheduledValues(t); vc.out.gain.setValueAtTime(Math.max(0.0005, vc.out.gain.value), t); vc.out.gain.exponentialRampToValueAtTime(0.0005, t + rel);
       vc.oscs.forEach(o => o.stop(t + rel + 0.05));
+    }
+
+    // ---------- echo: the piano plays what the song plays ----------
+    echoOn(m, v = 0.7) {
+      if (this.echoVoices.has(m)) return;
+      this.echoVoices.set(m, this.voice(m, 0.45 + v * 0.35));
+    }
+    echoOff(m) { const vc = this.echoVoices.get(m); if (!vc) return; this.echoVoices.delete(m); this.release(vc); }
+
+    // ---------- recording a song's notes ----------
+    startRec() {
+      if (this.player) this.stopSong();
+      this.rec = { t0: performance.now(), notes: [], open: new Map(), title: (this.opts.getTitle && this.opts.getTitle()) || '' };
+      const b = document.getElementById('p-rec'); b.classList.add('rec');
+      this._recT = setInterval(() => { const s = (performance.now() - this.rec.t0) / 1000; b.textContent = '⏹ ' + fmt(s); if (s > 900) this.stopRec(); }, 250);
+      this.opts.toast('Recording — play the song on YouTube (or play yourself). Press ⏹ to stop & save.');
+    }
+    recOn(m, src) {
+      if (!this.rec) return; const k = src + m; if (this.rec.open.has(k)) return;
+      const n = { m, t: (performance.now() - this.rec.t0) / 1000, d: 0, src };
+      this.rec.open.set(k, n); this.rec.notes.push(n);
+    }
+    recOff(m, src) {
+      if (!this.rec) return; const n = this.rec.open.get(src + m); if (!n) return;
+      n.d = (performance.now() - this.rec.t0) / 1000 - n.t; this.rec.open.delete(src + m);
+    }
+    stopRec() {
+      const R = this.rec; if (!R) return;
+      clearInterval(this._recT); const b = document.getElementById('p-rec'); b.classList.remove('rec'); b.textContent = '⏺ Rec';
+      const end = (performance.now() - R.t0) / 1000;
+      for (const n of R.open.values()) n.d = end - n.t;
+      this.rec = null;
+      let notes = R.notes.filter(n => n.d >= 0.08).sort((a, b) => a.t - b.t);
+      if (notes.length < 3) return this.opts.toast('Not enough notes recorded — try a song with clear piano/melody');
+      const t0 = notes[0].t;
+      notes = notes.map(n => ({ m: n.m, t: +(n.t - t0).toFixed(3), d: +Math.min(n.d, 4).toFixed(3) }));
+      const duration = Math.max(...notes.map(n => n.t + n.d));
+      this.showForm('Save song', [{ id: 'name', label: 'Song name', value: R.title || 'My song ' + new Date().toLocaleDateString() }], async v => {
+        const song = { id: Date.now().toString(36), name: v.name.trim() || 'Untitled', created: Date.now(), source: R.title, notes, duration: +duration.toFixed(2) };
+        await window.neo.songs.save(song);
+        this.opts.toast(`Saved “${song.name}” — ${notes.length} notes. Open 📚 Songs to play or learn it without the video.`, 4000);
+      });
+    }
+
+    // ---------- popover helpers ----------
+    pop() { return document.getElementById('p-pop'); }
+    closePop() { this.pop().classList.add('hidden'); this.popOpen = null; }
+    openPop(kind, x) {
+      const p = this.pop(); p.replaceChildren(); p.classList.remove('hidden'); this.popOpen = kind;
+      if (x != null) { p.style.left = Math.max(8, Math.min(innerWidth - 300, x - 140)) + 'px'; p.style.right = 'auto'; } else { p.style.left = 'auto'; p.style.right = '10px'; }
+      return p;
+    }
+    el(tag, props = {}, ...kids) { const e = document.createElement(tag); Object.assign(e, props); kids.forEach(k => e.append(k)); return e; }
+    showForm(title, fields, onOk, extra) {
+      const p = this.openPop('form', extra && extra.x);
+      p.append(this.el('div', { className: 'pop-title', textContent: title }));
+      const inputs = {};
+      for (const f of fields) {
+        const inp = this.el('input', { value: f.value || '', placeholder: f.placeholder || '', spellcheck: false });
+        inputs[f.id] = inp; p.append(this.el('label', { className: 'pop-field' }, this.el('span', { textContent: f.label }), inp));
+      }
+      const ok = () => { const v = {}; for (const k in inputs) v[k] = inputs[k].value; this.closePop(); onOk(v); };
+      const row = this.el('div', { className: 'btn-row' }, this.el('button', { className: 'btn sm', textContent: 'Save', onclick: ok }));
+      if (extra && extra.reset) row.append(this.el('button', { className: 'btn ghost sm', textContent: 'Reset', onclick: () => { this.closePop(); extra.reset(); } }));
+      row.append(this.el('button', { className: 'btn ghost sm', textContent: 'Cancel', onclick: () => this.closePop() }));
+      p.append(row);
+      Object.values(inputs).forEach(i => i.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') ok(); if (e.key === 'Escape') this.closePop(); }));
+      const first = Object.values(inputs)[0]; if (first) { first.focus(); first.select(); }
+    }
+
+    // ---------- custom key names ----------
+    renameKey(m, x) {
+      this.showForm(`Name for key ${nameOf(m)}${this.pcKey(m) ? '  (PC key ' + this.pcKey(m) + ')' : ''}`,
+        [{ id: 'name', label: 'Key name (shown on the key, in the sheet and PRESS)', value: this.keyNames[m] || '', placeholder: 'e.g. Dil, Do, Hook-1' }],
+        v => this.setKeyName(m, v.name.trim().slice(0, 12)), { x, reset: () => this.setKeyName(m, '') });
+    }
+    setKeyName(m, name) {
+      if (name) this.keyNames[m] = name; else delete this.keyNames[m];
+      this.opts.onSettings({ piano: { keyNames: { [m]: name } } });
+    }
+
+    // ---------- saved songs: list / play / learn ----------
+    async showSongs() {
+      const list = await window.neo.songs.list();
+      const p = this.openPop('songs');
+      const head = this.el('div', { className: 'pop-title' }, `📚 Your piano songs (${list.length})`);
+      const imp = this.el('button', { className: 'btn ghost sm', textContent: 'Import', title: 'Import a song JSON from the clipboard', onclick: () => this.importSong() });
+      head.append(imp); p.append(head);
+      if (!list.length) p.append(this.el('p', { className: 'hint', textContent: 'No songs yet. Play a song on YouTube, press ⏺ Rec, then ⏹ to save it. After that you can Play it or Learn it here — no video needed.' }));
+      const wrap = this.el('div', { className: 'song-list' }); p.append(wrap);
+      for (const s of list) {
+        const row = this.el('div', { className: 'song' });
+        row.append(this.el('div', { className: 'song-info' }, this.el('b', { textContent: s.name }), this.el('small', { textContent: `${fmt(s.duration)} · ${s.notes.length} notes` })));
+        const btns = this.el('div', { className: 'song-btns' },
+          this.el('button', { className: 'btn sm', textContent: '▶ Play', title: 'Piano plays the song', onclick: () => { this.closePop(); this.startSong(s, 'play'); } }),
+          this.el('button', { className: 'btn ghost sm', textContent: '🎓 Learn', title: 'Waits for you to press each key', onclick: () => { this.closePop(); this.startSong(s, 'practice'); } }),
+          this.el('button', { className: 'btn ghost sm', textContent: '✎', title: 'Rename', onclick: () => this.showForm('Rename song', [{ id: 'name', label: 'Song name', value: s.name }], async v => { s.name = v.name.trim() || s.name; await window.neo.songs.save(s); this.showSongs(); }) }),
+          this.el('button', { className: 'btn ghost sm', textContent: '⧉', title: 'Copy song (share as JSON)', onclick: () => navigator.clipboard.writeText(JSON.stringify({ neotubeSong: 1, ...s })).then(() => this.opts.toast('Song copied — share it, then Import on another PC')) }),
+          this.el('button', { className: 'btn ghost sm', textContent: '🗑', title: 'Delete', onclick: async () => { await window.neo.songs.remove(s.id); this.showSongs(); } }));
+        row.append(btns); wrap.append(row);
+      }
+    }
+    async importSong() {
+      try {
+        const j = JSON.parse(await navigator.clipboard.readText());
+        if (!Array.isArray(j.notes) || !j.notes.every(n => Number.isFinite(n.m) && Number.isFinite(n.t))) throw 0;
+        const notes = j.notes.map(n => ({ m: Math.max(21, Math.min(108, Math.round(n.m))), t: +n.t, d: Math.max(0.05, +n.d || 0.3) }));
+        await window.neo.songs.save({ id: Date.now().toString(36), name: String(j.name || 'Imported song').slice(0, 80), created: Date.now(), source: 'import', notes, duration: Math.max(...notes.map(n => n.t + n.d)) });
+        this.opts.toast('Song imported'); this.showSongs();
+      } catch { this.opts.toast('Clipboard has no NeoTube song — copy one with ⧉ first'); }
+    }
+    startSong(song, mode) {
+      this.stopSong(); if (this.rec) this.stopRec();
+      const notes = song.notes.slice().sort((a, b) => a.t - b.t);
+      const groups = [];
+      for (const n of notes) { const g = groups[groups.length - 1]; if (g && n.t - g.t < 0.07) g.notes.push(n); else groups.push({ t: n.t, notes: [n] }); }
+      this.player = { song, notes, groups, gi: 0, need: null, mode, t: -2, speed: +document.getElementById('pl-speed').value || 1, paused: false, idx: 0, active: new Map(), last: performance.now() };
+      // move the PC-keyboard window to where most of the song lives
+      const ms = notes.map(n => n.m).sort((a, b) => a - b), med = ms[Math.floor(ms.length / 2)];
+      this.base = 60; this.shiftOctave(Math.floor((med - 66) / 12) * 12);
+      document.getElementById('pl-name').textContent = song.name;
+      document.getElementById('pl-mode').textContent = mode === 'play' ? '▶ PLAY' : '🎓 LEARN';
+      document.getElementById('pl-hint').textContent = mode === 'play' ? 'Play along — matching notes score points' : 'Press the glowing key (any octave) to move on';
+      document.getElementById('pl-pause').textContent = '⏸';
+      document.getElementById('p-player').classList.remove('hidden');
+      this.score = 0; this.combo = 0; this.updateScore();
+      this.opts.onSongStart && this.opts.onSongStart();
+    }
+    pauseSong() {
+      const P = this.player; if (!P) return; P.paused = !P.paused;
+      document.getElementById('pl-pause').textContent = P.paused ? '▶' : '⏸';
+      if (P.paused) [...P.active.keys()].forEach(m => this.autoOff(m));
+    }
+    stopSong(done) {
+      const P = this.player; if (!P) return;
+      [...P.active.keys()].forEach(m => this.autoOff(m));
+      this.player = null; document.getElementById('p-player').classList.add('hidden');
+      document.getElementById('p-press').textContent = '—';
+      if (done) this.opts.toast(`🎉 “${P.song.name}” finished — score ${this.score}`, 3500);
+    }
+    autoOn(m, end) {
+      const P = this.player; this.autoOff(m);
+      P.active.set(m, { vc: P.mode === 'play' ? this.voice(m, 0.9) : null, end });
+    }
+    autoOff(m) { const P = this.player; const a = P && P.active.get(m); if (!a) return; P.active.delete(m); if (a.vc) this.release(a.vc); }
+    pcKeyAny(m) { for (let x = this.base; x < this.base + 24; x++) if (x % 12 === m % 12) return this.pcKey(x); return null; }
+    practiceHit(m) {
+      const P = this.player, now = performance.now();
+      if (!P.need) { this.flash = { m, t: now, ok: false }; return; }
+      if (P.need.has(m % 12)) {
+        P.need.delete(m % 12); this.flash = { m, t: now, ok: true };
+        if (!P.need.size) { this.combo++; this.score += 10 * Math.min(5, this.combo); P.gi++; P.need = null; this.updateScore(); }
+      } else { this.combo = 0; this.flash = { m, t: now, ok: false }; this.updateScore(); }
+    }
+    tickSong(now) {
+      const P = this.player; if (!P) return;
+      const dt = Math.min(0.1, (now - P.last) / 1000); P.last = now;
+      if (P.paused) return;
+      if (P.mode === 'practice') {
+        const g = P.groups[P.gi];
+        if (!g) return this.stopSong(true);
+        const nt = P.t + dt * P.speed;
+        if (nt >= g.t) { P.t = g.t; if (!P.need) { P.need = new Set(g.notes.map(n => n.m % 12)); } } else P.t = nt;
+        const target = g.notes.map(n => n.m);
+        document.getElementById('p-press').textContent = target.map(x => (this.pcKeyAny(x) || nameOf(x)) + (this.keyNames[x] ? '·' + this.keyNames[x] : '')).join(' + ');
+        P.target = new Set(target);
+      } else {
+        P.t += dt * P.speed;
+        while (P.idx < P.notes.length && P.notes[P.idx].t <= P.t) { const n = P.notes[P.idx++]; this.autoOn(n.m, n.t + Math.max(0.12, n.d)); }
+        for (const [m, a] of P.active) if (P.t >= a.end) this.autoOff(m);
+        const cur = [...P.active.keys()];
+        if (cur.length) document.getElementById('p-press').textContent = cur.map(x => this.pcKeyAny(x) || nameOf(x)).join(' + ');
+        if (P.idx >= P.notes.length && !P.active.size) return this.stopSong(true);
+      }
+      if (!this._plT || now - this._plT > 250) { this._plT = now; document.getElementById('pl-time').textContent = `${fmt(Math.max(0, P.t))} / ${fmt(P.song.duration)}`; }
     }
     updateScore() { document.getElementById('p-score').textContent = this.score + (this.combo > 1 ? `  x${Math.min(5, this.combo)}` : ''); }
 
     // ---------- drawing ----------
     loop(t) {
       requestAnimationFrame(tt => this.loop(tt));
+      this.tickSong(t);
       if (!this.open || !this.geo) return;
       this.drawRoll(t); this.drawKeys(t);
     }
@@ -267,6 +476,23 @@
       // octave guide lines
       g.strokeStyle = 'rgba(255,255,255,.05)'; g.lineWidth = 1;
       for (const [m, k] of this.geo) if (m % 12 === 0) { g.beginPath(); g.moveTo(k.x + .5, 0); g.lineTo(k.x + .5, H); g.stroke(); }
+      if (this.player) {
+        // Saved song: notes fall from the top onto the keys (Synthesia style)
+        const P = this.player, pps = 120, ahead = H / pps;
+        for (const n of P.notes) {
+          if (n.t + n.d < P.t - 0.5) continue; if (n.t > P.t + ahead) break;
+          const k = this.geo.get(n.m); if (!k) continue;
+          const yB = H - (n.t - P.t) * pps, yT = yB - Math.max(0.08, n.d) * pps;
+          const x = k.x + (k.black ? 0 : k.w * 0.12), w = k.black ? k.w : k.w * 0.76;
+          const isTarget = P.mode === 'practice' && P.groups[P.gi] && P.groups[P.gi].notes.includes(n);
+          const col = isTarget ? acc : acc2;
+          g.shadowColor = col; g.shadowBlur = isTarget ? 18 : 8; g.fillStyle = col + (isTarget ? 'ee' : 'aa');
+          roundRect(g, x, yT, w, Math.max(4, yB - yT), 4); g.fill();
+          if (w > 14 && yB - yT > 14) { g.shadowBlur = 0; g.fillStyle = '#fff'; g.font = '700 10px Consolas, monospace'; g.textAlign = 'center'; g.fillText(this.keyNames[n.m] || this.pcKeyAny(n.m) || nameOf(n.m), x + w / 2, yB - 4); }
+        }
+        g.shadowBlur = 0; g.strokeStyle = acc + '66'; g.beginPath(); g.moveTo(0, H - 0.5); g.lineTo(W, H - 0.5); g.stroke();
+        return;
+      }
       const speed = 90; // px per second, notes rise from the keyboard
       this.segments = this.segments.filter(s => !s.t1 || (now - s.t1) / 1000 * speed < H + 20);
       for (const s of this.segments) {
@@ -296,7 +522,13 @@
         if (this.showScale && this.key && (m - this.key.tonic) % 12 === 0) { g.fillStyle = acc + '55'; roundRect(g, k.x + 1, h - 8, k.w - 2, 6, 3); g.fill(); }
         // PC-mapped zone underline
         if (m >= pcLo && m <= pcHi && !k.black) { g.fillStyle = acc + '33'; g.fillRect(k.x + 1, h - 3, k.w - 2, 3); }
-        const det = this.detected.get(m), user = this.userDown.has(m);
+        const P = this.player;
+        const det = P ? (P.active.has(m) ? 1 : 0) : this.detected.get(m), user = this.userDown.has(m);
+        if (P && P.mode === 'practice' && P.target && [...P.target].some(x => x % 12 === m % 12) && (m >= pcLo && m < pcLo + 24 || P.target.has(m))) {
+          const pulse = 0.5 + 0.5 * Math.sin(now / 160);
+          g.save(); g.strokeStyle = acc; g.lineWidth = 3; g.shadowColor = acc; g.shadowBlur = 10 + pulse * 14; roundRect(g, k.x + 2.5, 2.5, k.w - 5, h - 5, 4); g.stroke();
+          g.fillStyle = acc + Math.round(40 + pulse * 60).toString(16).padStart(2, '0'); g.fill(); g.restore();
+        }
         if (det || user) {
           const col = user ? acc : acc2;
           g.save(); g.shadowColor = col; g.shadowBlur = 22; g.fillStyle = col + (user ? 'ee' : Math.round(120 + (det || 0) * 135).toString(16).padStart(2, '0'));
@@ -306,6 +538,13 @@
         // labels
         const pk = this.pcKey(m);
         g.textAlign = 'center';
+        const cn = this.keyNames[m];
+        if (cn) {
+          g.font = `800 ${Math.min(k.black ? 8 : 10, this.ww * 0.36)}px Segoe UI, sans-serif`;
+          g.fillStyle = k.black ? '#fff' : (det || user ? '#fff' : acc2);
+          const txt = cn.length > 6 && this.ww < 40 ? cn.slice(0, 5) + '…' : cn;
+          g.fillText(txt, k.x + k.w / 2, k.black ? h * 0.3 : h * 0.3);
+        }
         if (!k.black) {
           const lab = this.label(m);
           if (lab && (this.ww > 22 || m % 12 === 0)) {
@@ -327,6 +566,7 @@
     g.fillStyle = col + '30'; g.strokeStyle = col; g.lineWidth = 1; roundRect(g, x - w / 2, y - size, w, size + 5, 3); g.fill(); g.stroke();
     g.fillStyle = col; g.fillText(text, x, y + 1);
   }
+  function fmt(s) { s = Math.max(0, s || 0); return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'); }
   window.PianoSense = PianoSense;
   window.PianoSense.nameOf = nameOf;
   window.PianoSense.CODES = [...Object.keys(PC_MAP), 'ArrowLeft', 'ArrowRight'];
