@@ -1,0 +1,67 @@
+# NeoTube X — Futuristic YouTube Desktop App
+
+A futuristic YouTube desktop app for PC with a **3D anime companion** that sits on the window's title bar, a **piano trainer** (**PianoSense**) that tells you which keys to press for the song that's playing, audio FX, themes and more.
+
+![preview](docs/preview.png)
+
+## Features
+
+### 🥷 3D anime companion (sits on the title bar)
+- An original chibi swordsman/swordswoman rendered in 3D with toon (cel) shading. It sits on the window's title bar and follows the window when you move it.
+- **6 presets:** Kaito (Water), Akane (Flame), Raiko (Thunder), Yuki (Mist), Hana (Sakura), Kurogane (Oni hunter).
+- **Customise:** size (0.5×–2.5×), position on the bar, hair / eye / skin / outfit / haori / blade colours, haori pattern (waves, flames, checkers, hex, sakura, lightning), hair style (spiky, flame-up, long, twin tails, bob), accessory (fox mask, headband, ribbon, cat ears, oni horns), sword element, animation speed.
+- **Alive:** blinks, breathes, follows the mouse cursor, swings its legs, and nods and dances to the music's beat. Click it for a sword skill with elemental particles. It shows speech bubbles, and it falls asleep (Zzz) when the video stays paused for a while.
+- **Drag:** drag it along the bar, or turn off "Sit on the title bar" and drag it anywhere on the screen.
+- **Your own model:** load any `.glb`, `.gltf` or `.vrm` model (for example a Demon Slayer fan model you own) and it sits on the bar and dances to the beat the same way. If it faces the wrong way, use the "↻ Turn model" button.
+
+![companions](docs/companions.png)
+
+### 🎹 PianoSense — the song tells you which keys to press
+- Analyses the YouTube video's audio live and lights up the notes being played on a 49/61/88-key piano.
+- **PRESS:** shows which PC keyboard key plays the main note. Keys are labelled `Z S X D C V…` for the lower octave and `Q 2 W 3 E R…` for the upper octave. Use ← / → to shift the octave.
+- **Song key detection:** for example "A minor (Sa=A)". The **Scale** button highlights the notes of that key.
+- **Note names:** Western (C D E) and/or Indian Sargam (Sa Re Ga…, with Sa set to the song's key).
+- **Tuner:** frequency in Hz and how many cents the note is sharp or flat.
+- **Falling-note roll** and a **note sheet**. "Copy notes" copies the melody as text, e.g. `C4(Z) E4(C) G4(B)`.
+- **Play-along:** play on the PC keyboard or with the mouse (Grand, E-Piano, Neon synth, Organ). You score points when your note matches the song.
+
+### More features
+- 🎚 **Audio FX:** 5-band equalizer, presets (Bass, Vocal, Anime, Night, Cinema, Lo-fi), volume boost up to 250%.
+- 🎨 **Themes:** Cyber, Sakura, Crimson, Matrix, Void, Sunset. Custom accent colour (it also recolours YouTube's progress bar), glass blur, and an **ambient glow** that follows the video's colours.
+- 🖼 **Mini player** (always on top, bottom-right corner) and a 📌 **pin on top** button.
+- 🎯 **Focus mode:** hide Shorts, comments and the recommendations sidebar.
+- 🌙 **Sleep timer:** 15 / 30 / 60 / 90 minutes.
+- 📸 **Save a video frame** as a PNG (`Pictures/NeoTube`).
+- ⏩ **Speed control** from 0.25× to 4×.
+- ⌨ **Global shortcuts and media keys:** work even when the app is in the background.
+- 🔊 Live audio spectrum visualiser in the title bar. Tray icon. The app remembers its window size and all settings.
+
+## Shortcuts
+
+| Keys | Action |
+|---|---|
+| Ctrl+K | Search |
+| Ctrl+P | Piano trainer |
+| Ctrl+[ / ] | Speed − / + |
+| Ctrl+Shift+S | Save video frame |
+| Ctrl+Shift+Space | Play/Pause (global) |
+| Ctrl+Shift+→ | Next video (global) |
+| Ctrl+Shift+M | Mini player (global) |
+| Alt+← / → | Back / Forward |
+
+## Install / run
+
+**Option 1 — download the ready-made .exe:** every push to this repo triggers a GitHub Actions build (*Build NeoTube X desktop app*). Open the repo's **Actions** tab, select the latest run, and download the `NeoTube-X-Windows` artifact. It contains the installer (`NeoTube X Setup 1.0.0.exe`) and the portable exe.
+
+**Option 2 — build it yourself (Windows, with Node.js 18+ installed):**
+```bash
+cd neotube
+npm install
+npm start            # run the app
+npm run dist:win     # creates the installer + portable exe in dist/
+```
+
+## Notes
+- The app loads the official youtube.com site, so you can sign in, use your subscriptions and history, and get recommendations as usual. It has no ad blocking.
+- The built-in characters are original designs inspired by the "demon-hunter swordsman" style. They are not copies of any anime's characters. For a specific character, load your own model with **Load model…**.
+- Piano detection works best on piano and solo-instrument music (for example "anime OST piano"). With full songs that have vocals and drums it detects the main melody and chords approximately.

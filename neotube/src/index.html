@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>NeoTube X</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body class="theme-cyber">
+<div id="ambient"></div>
+<div id="grid-bg"></div>
+
+<!-- ================= TITLE BAR ================= -->
+<header id="titlebar">
+  <div class="brand">
+    <div class="logo-mark"><span></span></div>
+    <div class="logo-text">NEO<b>TUBE</b><i>X</i></div>
+  </div>
+  <nav class="nav-btns">
+    <button class="tb" data-nav="back" title="Back (Alt+←)"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button class="tb" data-nav="forward" title="Forward (Alt+→)"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+    <button class="tb" data-nav="reload" title="Reload (F5)"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
+  </nav>
+  <form id="search" autocomplete="off">
+    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+    <input id="q" placeholder="Search YouTube or paste a link…   (Ctrl+K)" spellcheck="false">
+    <kbd>⏎</kbd>
+  </form>
+  <canvas id="viz" width="180" height="30" title="Live audio spectrum"></canvas>
+  <div class="actions">
+    <button class="tb" id="btn-piano" title="Piano trainer (Ctrl+P)"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v9M12 5v9M16 5v9M6.5 14h3M10.5 14h3M14.5 14h3M8 14v5M12 14v5M16 14v5"/></svg></button>
+    <button class="tb" id="btn-fx" title="Audio FX / Equalizer"><svg viewBox="0 0 24 24"><path d="M5 4v16M12 4v16M19 4v16"/><circle cx="5" cy="14" r="2"/><circle cx="12" cy="8" r="2"/><circle cx="19" cy="15" r="2"/></svg></button>
+    <button class="tb" id="btn-char" title="3D companion"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/><path d="M8 4l-2-2M16 4l2-2"/></svg></button>
+    <button class="tb" id="btn-shot" title="Save video frame (Ctrl+Shift+S)"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
+    <button class="tb" id="btn-settings" title="Settings & themes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></button>
+    <span class="sep"></span>
+    <button class="tb" id="btn-pin" title="Always on top"><svg viewBox="0 0 24 24"><path d="M9 3h6l-1 6 4 4H6l4-4zM12 13v8"/></svg></button>
+    <button class="tb" id="btn-mini" title="Mini player (Ctrl+Shift+M)"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="12" width="7" height="5" rx="1" class="fill"/></svg></button>
+  </div>
+  <div class="winctl">
+    <button data-win="min" title="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+    <button data-win="max" title="Maximize"><svg viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8"/></svg></button>
+    <button data-win="close" class="close" title="Close"><svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8"/></svg></button>
+  </div>
+</header>
+
+<div id="main">
+  <!-- ================= LEFT DOCK ================= -->
+  <aside id="dock">
+    <button data-go="https://www.youtube.com/" class="active" title="Home"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"/></svg><span>Home</span></button>
+    <button data-go="https://www.youtube.com/feed/trending" title="Trending"><svg viewBox="0 0 24 24"><path d="M12 2c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-4-1-6 1-9z"/></svg><span>Hot</span></button>
+    <button data-go="https://www.youtube.com/feed/subscriptions" title="Subscriptions"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M6 4h12M10 11l5 2.5-5 2.5z"/></svg><span>Subs</span></button>
+    <button data-go="https://www.youtube.com/results?search_query=anime+ost+piano" title="Anime OST"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg><span>Music</span></button>
+    <button data-go="https://www.youtube.com/playlist?list=WL" title="Watch later"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg><span>Later</span></button>
+    <button data-go="https://www.youtube.com/feed/history" title="History"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 8v4l3 2"/></svg><span>History</span></button>
+    <button data-go="https://www.youtube.com/feed/you" title="You"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg><span>You</span></button>
+    <div class="dock-spacer"></div>
+    <div id="speed-pill" title="Playback speed (Ctrl+[ / Ctrl+])">1.00×</div>
+    <button id="btn-timer" title="Sleep timer"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg><span id="timer-label">Sleep</span></button>
+  </aside>
+
+  <!-- ================= YOUTUBE ================= -->
+  <section id="stage">
+    <div id="boot">
+      <div class="boot-ring"></div>
+      <div class="boot-text">INITIALIZING NEURAL STREAM…</div>
+    </div>
+    <!-- webview is created by app.js once its preload path is known -->
+  </section>
+
+  <!-- ================= SIDE PANEL ================= -->
+  <aside id="panel" class="hidden">
+    <div class="panel-head">
+      <div class="tabs">
+        <button data-tab="char" class="active">Companion</button>
+        <button data-tab="fx">Audio FX</button>
+        <button data-tab="look">Look</button>
+        <button data-tab="focus">Focus</button>
+        <button data-tab="keys">Keys</button>
+      </div>
+      <button class="x" id="panel-close">✕</button>
+    </div>
+    <div class="panel-body">
+
+      <!-- Companion -->
+      <div class="tab" data-tab="char">
+        <label class="row switch"><span>Show 3D companion</span><input type="checkbox" id="c-enabled"><i></i></label>
+        <div class="field"><span>Character</span>
+          <div class="presets" id="c-presets"></div>
+        </div>
+        <div class="grid2">
+          <label class="field"><span>Size <em id="c-size-v"></em></span><input type="range" id="c-size" min="0.5" max="2.5" step="0.05"></label>
+          <label class="field"><span>Position on bar <em id="c-x-v"></em></span><input type="range" id="c-x" min="0" max="100" step="1"></label>
+        </div>
+        <label class="row switch"><span>Sit on the title bar <small>(off = drag anywhere on screen)</small></span><input type="checkbox" id="c-attach"><i></i></label>
+        <div class="grid3">
+          <label class="field color"><span>Hair</span><input type="color" id="c-hair"></label>
+          <label class="field color"><span>Eyes</span><input type="color" id="c-eyes"></label>
+          <label class="field color"><span>Skin</span><input type="color" id="c-skin"></label>
+          <label class="field color"><span>Outfit</span><input type="color" id="c-outfit"></label>
+          <label class="field color"><span>Haori</span><input type="color" id="c-outfit2"></label>
+          <label class="field color"><span>Blade</span><input type="color" id="c-blade"></label>
+        </div>
+        <div class="grid2">
+          <label class="field"><span>Haori pattern</span>
+            <select id="c-pattern"><option value="wave">Ocean waves</option><option value="flame">Flames</option><option value="checker">Checkers</option><option value="hex">Hex shell</option><option value="sakura">Sakura</option><option value="bolt">Lightning</option><option value="plain">Plain</option></select></label>
+          <label class="field"><span>Hair style</span>
+            <select id="c-hairStyle"><option value="spiky">Spiky</option><option value="flame">Flame-up</option><option value="long">Long</option><option value="twin">Twin tails</option><option value="bob">Bob cut</option></select></label>
+          <label class="field"><span>Accessory</span>
+            <select id="c-accessory"><option value="mask">Fox mask</option><option value="headband">Headband</option><option value="ribbon">Ribbon</option><option value="ears">Cat ears</option><option value="horns">Oni horns</option><option value="none">None</option></select></label>
+          <label class="field"><span>Element (sword FX)</span>
+            <select id="c-element"><option value="water">Water</option><option value="flame">Flame</option><option value="thunder">Thunder</option><option value="mist">Mist</option><option value="sakura">Sakura</option></select></label>
+          <label class="field"><span>Animation speed <em id="c-anim-v"></em></span><input type="range" id="c-anim" min="0.3" max="2" step="0.05"></label>
+        </div>
+        <label class="row switch"><span>Dance / react to music</span><input type="checkbox" id="c-react"><i></i></label>
+        <label class="row switch"><span>Speech bubbles</span><input type="checkbox" id="c-speech"><i></i></label>
+        <label class="row switch"><span>Look at mouse cursor</span><input type="checkbox" id="c-follow"><i></i></label>
+        <div class="field"><span>Actions</span>
+          <div class="btn-row">
+            <button class="chip" data-act="slash">⚔ Sword skill</button>
+            <button class="chip" data-act="wave">👋 Wave</button>
+            <button class="chip" data-act="dance">💃 Dance</button>
+            <button class="chip" data-act="sleep">💤 Nap</button>
+            <button class="chip" data-act="cheer">✨ Cheer</button>
+            <button class="chip" data-act="turn">↻ Turn model</button>
+          </div>
+        </div>
+        <div class="field"><span>Your own 3D model <small>(.glb / .gltf / .vrm — e.g. a fan model you own)</small></span>
+          <div class="btn-row">
+            <button class="btn" id="c-model">Load model…</button>
+            <button class="btn ghost" id="c-model-clear">Use built-in</button>
+          </div>
+          <div class="hint" id="c-model-name"></div>
+        </div>
+        <button class="btn ghost wide" id="c-reset">Reset companion</button>
+      </div>
+
+      <!-- Audio FX -->
+      <div class="tab hidden" data-tab="fx">
+        <label class="row switch"><span>Enable audio FX</span><input type="checkbox" id="fx-enabled"><i></i></label>
+        <div class="field"><span>Preset</span>
+          <div class="btn-row" id="fx-presets"></div>
+        </div>
+        <div class="eq" id="eq"></div>
+        <label class="field"><span>Volume boost <em id="fx-boost-v"></em></span><input type="range" id="fx-boost" min="50" max="250" step="5"></label>
+        <p class="hint">FX run on the video's audio inside the app — no driver needed. Boost above 150% may clip on loud tracks.</p>
+      </div>
+
+      <!-- Look -->
+      <div class="tab hidden" data-tab="look">
+        <div class="field"><span>Theme</span>
+          <div class="themes" id="themes"></div>
+        </div>
+        <label class="field color"><span>Accent colour</span><input type="color" id="l-accent"></label>
+        <label class="row switch"><span>Glass blur panels</span><input type="checkbox" id="l-glass"><i></i></label>
+        <label class="row switch"><span>Ambient glow from video</span><input type="checkbox" id="l-ambient"><i></i></label>
+        <label class="row switch"><span>Minimize to tray on close</span><input type="checkbox" id="l-tray"><i></i></label>
+      </div>
+
+      <!-- Focus -->
+      <div class="tab hidden" data-tab="focus">
+        <p class="hint">Hide distractions on YouTube pages.</p>
+        <label class="row switch"><span>Hide Shorts</span><input type="checkbox" id="f-shorts"><i></i></label>
+        <label class="row switch"><span>Hide comments</span><input type="checkbox" id="f-comments"><i></i></label>
+        <label class="row switch"><span>Hide recommendations sidebar</span><input type="checkbox" id="f-sidebar"><i></i></label>
+        <div class="field"><span>Sleep timer</span>
+          <div class="btn-row" id="timer-opts">
+            <button class="chip" data-min="15">15 min</button><button class="chip" data-min="30">30 min</button>
+            <button class="chip" data-min="60">1 hour</button><button class="chip" data-min="90">90 min</button>
+            <button class="chip" data-min="0">Off</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Keys -->
+      <div class="tab hidden" data-tab="keys">
+        <table class="keys">
+          <tr><td>Ctrl + K</td><td>Search</td></tr>
+          <tr><td>Ctrl + P</td><td>Piano trainer</td></tr>
+          <tr><td>Ctrl + [ / ]</td><td>Speed − / +</td></tr>
+          <tr><td>Ctrl + Shift + S</td><td>Save video frame</td></tr>
+          <tr><td>Ctrl + Shift + Space</td><td>Play / pause (global)</td></tr>
+          <tr><td>Ctrl + Shift + →</td><td>Next video (global)</td></tr>
+          <tr><td>Ctrl + Shift + M</td><td>Mini player (global)</td></tr>
+          <tr><td>Media keys</td><td>Play / next / previous</td></tr>
+          <tr><td>Alt + ← / →</td><td>Back / forward</td></tr>
+          <tr><td>Piano open: Z…M, Q…U</td><td>Play notes (2 octaves)</td></tr>
+          <tr><td>Piano open: ← / →</td><td>Shift octave</td></tr>
+        </table>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- ================= PIANO DOCK ================= -->
+<section id="piano" class="hidden">
+  <div class="piano-head">
+    <div class="ph-left">
+      <div class="ph-title">PIANO<b>SENSE</b></div>
+      <div class="readout"><span class="lbl">NOTE</span><span id="p-note">—</span></div>
+      <div class="readout"><span class="lbl">PRESS</span><span id="p-press">—</span></div>
+      <div class="readout tuner"><span class="lbl">TUNE</span><div class="tune-bar"><i id="p-needle"></i></div><span id="p-cents">0¢</span></div>
+      <div class="readout"><span class="lbl">SONG KEY</span><span id="p-key">listening…</span></div>
+      <div class="readout"><span class="lbl">SCORE</span><span id="p-score">0</span></div>
+    </div>
+    <div class="ph-right">
+      <select id="p-labels" title="Note names">
+        <option value="both">C D E + Sa Re Ga</option><option value="western">C D E</option><option value="sargam">Sa Re Ga</option><option value="keys">PC keys only</option>
+      </select>
+      <select id="p-inst" title="Sound"><option value="grand">Grand</option><option value="epiano">E-Piano</option><option value="synth">Neon synth</option><option value="organ">Organ</option></select>
+      <select id="p-range" title="Keys"><option value="49">49 keys</option><option value="61">61 keys</option><option value="88">88 keys</option></select>
+      <label class="mini-range" title="Detection sensitivity">SENS<input type="range" id="p-sens" min="10" max="95"></label>
+      <label class="mini-range" title="Piano volume">VOL<input type="range" id="p-vol" min="0" max="100"></label>
+      <button class="btn ghost sm" id="p-scale" title="Highlight notes of the detected key">Scale</button>
+      <button class="btn ghost sm" id="p-copy" title="Copy detected notes as a sheet">Copy notes</button>
+      <button class="btn ghost sm" id="p-clear">Clear</button>
+      <button class="x" id="p-close">✕</button>
+    </div>
+  </div>
+  <div id="p-roll-wrap"><canvas id="p-roll"></canvas></div>
+  <div id="p-sheet" title="Detected melody — play these keys"></div>
+  <div id="p-keys-wrap"><canvas id="p-keys"></canvas></div>
+  <div class="octave-hint">PC keyboard plays <b id="p-oct">C4–B5</b> · ← → to shift octave · glowing keys = what the song is playing now</div>
+</section>
+
+<div id="toast"></div>
+
+<script src="piano.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

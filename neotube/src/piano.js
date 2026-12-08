@@ -1,0 +1,333 @@
+// PianoSense — live note detection display, PC-keyboard key guide, song-key detection,
+// tuner, falling-note roll, note sheet and a playable Web Audio piano.
+(function () {
+  const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const SARGAM = ['Sa', 're', 'Re', 'ga', 'Ga', 'ma', 'Ma', 'Pa', 'dha', 'Dha', 'ni', 'Ni'];
+  const isBlack = m => [1, 3, 6, 8, 10].includes(m % 12);
+  const nameOf = m => NAMES[m % 12] + (Math.floor(m / 12) - 1);
+  // Virtual-piano layout (physical key codes → semitone offset from the base octave)
+  const PC_MAP = {
+    KeyZ: 0, KeyS: 1, KeyX: 2, KeyD: 3, KeyC: 4, KeyV: 5, KeyG: 6, KeyB: 7, KeyH: 8, KeyN: 9, KeyJ: 10, KeyM: 11, Comma: 12,
+    KeyQ: 12, Digit2: 13, KeyW: 14, Digit3: 15, KeyE: 16, KeyR: 17, Digit5: 18, KeyT: 19, Digit6: 20, KeyY: 21, Digit7: 22, KeyU: 23,
+    KeyI: 24, Digit9: 25, KeyO: 26, Digit0: 27, KeyP: 28
+  };
+  const CODE_LABEL = c => c.replace('Key', '').replace('Digit', '').replace('Comma', ',');
+  const RANGES = { 49: [36, 84], 61: [36, 96], 88: [21, 108] };
+  // Krumhansl-Kessler key profiles
+  const MAJ = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+  const MIN = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+
+  class PianoSense {
+    constructor(opts) {
+      this.opts = opts; // { onSettings(patch), toast(msg) }
+      this.keysCanvas = document.getElementById('p-keys');
+      this.rollCanvas = document.getElementById('p-roll');
+      this.sheet = document.getElementById('p-sheet');
+      this.base = 60; // PC keyboard lower row starts at C4
+      this.labels = 'both'; this.range = 61; this.instrument = 'grand'; this.volume = 0.7;
+      this.detected = new Map(); // midi -> velocity (0..1)
+      this.userDown = new Map(); // midi -> voice
+      this.segments = []; // roll: {m, t0, t1, user}
+      this.openSeg = new Map();
+      this.chromaAcc = new Array(12).fill(0);
+      this.key = null; this.showScale = false;
+      this.lastDominant = null; this.sheetNotes = [];
+      this.score = 0; this.combo = 0;
+      this.open = false; this.ctx = null;
+      this.bindUI();
+      new ResizeObserver(() => this.layout()).observe(this.keysCanvas.parentElement);
+      new ResizeObserver(() => this.layout()).observe(this.rollCanvas.parentElement);
+      requestAnimationFrame(t => this.loop(t));
+    }
+
+    applySettings(p) {
+      this.labels = p.labels || 'both'; this.range = +p.range || 61; this.instrument = p.instrument || 'grand';
+      this.volume = (p.volume ?? 70) / 100;
+      document.getElementById('p-labels').value = this.labels;
+      document.getElementById('p-range').value = String(this.range);
+      document.getElementById('p-inst').value = this.instrument;
+      document.getElementById('p-sens').value = p.sensitivity ?? 55;
+      document.getElementById('p-vol').value = p.volume ?? 70;
+      this.layout();
+    }
+
+    bindUI() {
+      const save = () => this.opts.onSettings({ piano: {
+        labels: this.labels, range: this.range, instrument: this.instrument,
+        sensitivity: +document.getElementById('p-sens').value, volume: Math.round(this.volume * 100) } });
+      document.getElementById('p-labels').onchange = e => { this.labels = e.target.value; save(); };
+      document.getElementById('p-range').onchange = e => { this.range = +e.target.value; this.layout(); save(); };
+      document.getElementById('p-inst').onchange = e => { this.instrument = e.target.value; save(); this.preview(); };
+      document.getElementById('p-sens').oninput = e => { this.opts.onSensitivity(+e.target.value); save(); };
+      document.getElementById('p-vol').oninput = e => { this.volume = +e.target.value / 100; save(); };
+      document.getElementById('p-scale').onclick = e => { this.showScale = !this.showScale; e.target.classList.toggle('on', this.showScale); };
+      document.getElementById('p-clear').onclick = () => { this.sheetNotes = []; this.sheet.innerHTML = ''; this.segments = []; this.chromaAcc.fill(0); this.key = null; this.score = 0; this.updateScore(); document.getElementById('p-key').textContent = 'listening…'; };
+      document.getElementById('p-copy').onclick = () => {
+        const txt = this.sheetNotes.map(n => `${nameOf(n)}${this.pcKey(n) ? '(' + this.pcKey(n) + ')' : ''}`).join(' ');
+        navigator.clipboard.writeText(txt || '').then(() => this.opts.toast(txt ? 'Notes copied — paste them anywhere to practise' : 'No notes detected yet'));
+      };
+
+      // Mouse play
+      const kc = this.keysCanvas;
+      let mouseNote = null;
+      const at = e => { const r = kc.getBoundingClientRect(); return this.hit(e.clientX - r.left, e.clientY - r.top); };
+      kc.addEventListener('pointerdown', e => { kc.setPointerCapture(e.pointerId); mouseNote = at(e); if (mouseNote != null) this.noteOn(mouseNote); });
+      kc.addEventListener('pointermove', e => { if (mouseNote == null) return; const m = at(e); if (m !== mouseNote) { this.noteOff(mouseNote); mouseNote = m; if (m != null) this.noteOn(m); } });
+      const up = () => { if (mouseNote != null) this.noteOff(mouseNote); mouseNote = null; };
+      kc.addEventListener('pointerup', up); kc.addEventListener('pointercancel', up);
+
+      // PC keyboard play (also fed from the YouTube page via key())
+      window.addEventListener('keydown', e => {
+        if (e.ctrlKey || e.metaKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+        if (this.key_(e.code, true, e.repeat)) e.preventDefault();
+      });
+      window.addEventListener('keyup', e => this.key_(e.code, false));
+      window.addEventListener('blur', () => [...this.userDown.keys()].forEach(m => this.noteOff(m)));
+    }
+
+    key_(code, down, repeat) {
+      if (!this.open) return false;
+      if (code === 'ArrowLeft' || code === 'ArrowRight') { if (down) this.shiftOctave(code === 'ArrowRight' ? 12 : -12); return true; }
+      if (!(code in PC_MAP)) return false;
+      if (down) { if (!repeat) this.noteOn(this.base + PC_MAP[code]); } else this.noteOff(this.base + PC_MAP[code]);
+      return true;
+    }
+    shiftOctave(d) {
+      const [lo, hi] = RANGES[this.range];
+      this.base = Math.max(lo - (lo % 12), Math.min(hi - 24, this.base + d));
+      document.getElementById('p-oct').textContent = `${nameOf(this.base)}–${nameOf(this.base + 23)}`;
+    }
+    pcKey(m) {
+      const off = m - this.base;
+      const code = Object.keys(PC_MAP).find(c => PC_MAP[c] === off && c !== 'Comma');
+      return code ? CODE_LABEL(code) : null;
+    }
+    label(m) {
+      const tonic = this.key ? this.key.tonic : 0;
+      const w = nameOf(m), s = SARGAM[(m - tonic + 120) % 12];
+      return this.labels === 'western' ? w : this.labels === 'sargam' ? s : this.labels === 'keys' ? '' : w + ' ' + s;
+    }
+
+    show(v) { this.open = v; document.getElementById('piano').classList.toggle('hidden', !v); document.body.classList.toggle('piano-open', v); if (v) { this.layout(); this.shiftOctave(0); } }
+
+    // ---------- geometry ----------
+    layout() {
+      const dpr = window.devicePixelRatio || 1;
+      for (const c of [this.keysCanvas, this.rollCanvas]) {
+        const r = c.parentElement.getBoundingClientRect();
+        c.width = Math.max(1, Math.round(r.width * dpr)); c.height = Math.max(1, Math.round(r.height * dpr));
+        c.style.width = r.width + 'px'; c.style.height = r.height + 'px';
+      }
+      const [lo, hi] = RANGES[this.range];
+      this.lo = lo; this.hi = hi;
+      const W = this.keysCanvas.width / dpr;
+      const whites = []; for (let m = lo; m <= hi; m++) if (!isBlack(m)) whites.push(m);
+      const ww = W / whites.length;
+      this.geo = new Map();
+      whites.forEach((m, i) => this.geo.set(m, { x: i * ww, w: ww, black: false }));
+      for (let m = lo; m <= hi; m++) if (isBlack(m)) { const prev = this.geo.get(m - 1); if (prev) this.geo.set(m, { x: prev.x + ww - ww * 0.31, w: ww * 0.62, black: true }); }
+      this.ww = ww; this.dpr = dpr;
+    }
+    hit(x, y) {
+      const H = this.keysCanvas.height / this.dpr;
+      for (const [m, g] of this.geo) if (g.black && x >= g.x && x <= g.x + g.w && y <= H * 0.62) return m;
+      for (const [m, g] of this.geo) if (!g.black && x >= g.x && x <= g.x + g.w) return m;
+      return null;
+    }
+
+    // ---------- detection input ----------
+    onFrame(f) {
+      const now = performance.now();
+      const next = new Map((f.notes || []).map(n => [n.m, n.v]));
+      // roll segments
+      for (const [m] of next) if (!this.openSeg.has(m)) { const s = { m, t0: now, t1: null }; this.segments.push(s); this.openSeg.set(m, s); }
+      for (const [m, s] of this.openSeg) if (!next.has(m)) { s.t1 = now; this.openSeg.delete(m); }
+      this.detected = next;
+
+      // dominant note + PC key guide
+      const noteEl = document.getElementById('p-note'), pressEl = document.getElementById('p-press');
+      if (f.pitch) {
+        const m = f.pitch.midi;
+        noteEl.textContent = `${nameOf(m)} · ${f.pitch.hz}Hz`;
+        const k = this.pcKey(m);
+        pressEl.textContent = k ? k : (m < this.base ? '← shift' : 'shift →');
+        document.getElementById('p-cents').textContent = (f.pitch.cents > 0 ? '+' : '') + f.pitch.cents + '¢';
+        document.getElementById('p-needle').style.left = (50 + f.pitch.cents) + '%';
+        if (m !== this.lastDominant) this.pushSheet(m);
+        this.lastDominant = m;
+      } else if (!f.notes || !f.notes.length) { this.lastDominant = null; }
+
+      // key detection (exponential accumulation of chroma)
+      if (f.chroma && f.energy > 0.02) {
+        for (let i = 0; i < 12; i++) this.chromaAcc[i] = this.chromaAcc[i] * 0.995 + f.chroma[i];
+        if (!this._kt || now - this._kt > 700) { this._kt = now; this.detectKey(); }
+      }
+    }
+    pushSheet(m) {
+      this.sheetNotes.push(m); if (this.sheetNotes.length > 400) this.sheetNotes.shift();
+      const el = document.createElement('span'); el.className = 'n new';
+      const k = this.pcKey(m);
+      el.innerHTML = `${nameOf(m)}${k ? `<b>${k}</b>` : ''}`;
+      this.sheet.querySelectorAll('.new').forEach(n => n.classList.remove('new'));
+      this.sheet.appendChild(el);
+      while (this.sheet.children.length > 60) this.sheet.firstChild.remove();
+      this.sheet.scrollLeft = this.sheet.scrollWidth;
+    }
+    detectKey() {
+      const c = this.chromaAcc; const sum = c.reduce((a, b) => a + b, 0); if (sum < 1) return;
+      const corr = (prof, t) => {
+        const xs = c.map((_, i) => c[(i + t) % 12]); const mx = xs.reduce((a, b) => a + b) / 12, mp = prof.reduce((a, b) => a + b) / 12;
+        let n = 0, dx = 0, dp = 0; for (let i = 0; i < 12; i++) { n += (xs[i] - mx) * (prof[i] - mp); dx += (xs[i] - mx) ** 2; dp += (prof[i] - mp) ** 2; }
+        return n / Math.sqrt(dx * dp || 1);
+      };
+      let best = { r: -2 };
+      for (let t = 0; t < 12; t++) { const a = corr(MAJ, t), b = corr(MIN, t); if (a > best.r) best = { r: a, tonic: t, minor: false }; if (b > best.r) best = { r: b, tonic: t, minor: true }; }
+      this.key = best;
+      document.getElementById('p-key').textContent = `${NAMES[best.tonic]} ${best.minor ? 'minor' : 'major'}  (Sa=${NAMES[best.tonic]})`;
+    }
+    inScale(m) {
+      if (!this.key) return true;
+      const steps = this.key.minor ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11];
+      return steps.includes((m - this.key.tonic + 120) % 12);
+    }
+
+    // ---------- synth ----------
+    audio() {
+      if (!this.ctx) {
+        this.ctx = new AudioContext();
+        this.master = this.ctx.createGain(); this.master.gain.value = 0.9;
+        const comp = this.ctx.createDynamicsCompressor(); comp.threshold.value = -14;
+        // small convolution-free "room": feedback delay
+        const d = this.ctx.createDelay(); d.delayTime.value = 0.09; const fb = this.ctx.createGain(); fb.gain.value = 0.22; const wet = this.ctx.createGain(); wet.gain.value = 0.18;
+        this.master.connect(comp); this.master.connect(d); d.connect(fb); fb.connect(d); d.connect(wet); wet.connect(comp);
+        comp.connect(this.ctx.destination);
+      }
+      if (this.ctx.state !== 'running') this.ctx.resume();
+      return this.ctx;
+    }
+    voice(m) {
+      const ctx = this.audio(), t = ctx.currentTime, f = 440 * Math.pow(2, (m - 69) / 12);
+      const out = ctx.createGain(); out.gain.value = 0; out.connect(this.master);
+      const v = this.volume * (m < 48 ? 0.5 : 0.36);
+      const oscs = [];
+      const osc = (type, freq, gain, det = 0) => { const o = ctx.createOscillator(); o.type = type; o.frequency.value = freq; o.detune.value = det; const g = ctx.createGain(); g.gain.value = gain; o.connect(g); oscs.push(o); return g; };
+      let sustain = false;
+      if (this.instrument === 'grand') {
+        const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(Math.min(12000, f * 9), t); lp.frequency.exponentialRampToValueAtTime(Math.max(400, f * 2), t + 1.6);
+        [osc('triangle', f, 0.9, -3), osc('sine', f * 2, 0.25, 4), osc('sine', f * 3, 0.08)].forEach(g => g.connect(lp)); lp.connect(out);
+        out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(v, t + 0.006); out.gain.exponentialRampToValueAtTime(v * 0.25, t + 1.2); out.gain.exponentialRampToValueAtTime(0.0005, t + 4);
+      } else if (this.instrument === 'epiano') {
+        const car = ctx.createOscillator(); car.frequency.value = f; const mod = ctx.createOscillator(); mod.frequency.value = f * 1; const mg = ctx.createGain();
+        mg.gain.setValueAtTime(f * 2.2, t); mg.gain.exponentialRampToValueAtTime(f * 0.1, t + 1.0); mod.connect(mg); mg.connect(car.frequency); car.connect(out); oscs.push(car, mod);
+        out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(v, t + 0.004); out.gain.exponentialRampToValueAtTime(0.0005, t + 3);
+      } else if (this.instrument === 'synth') {
+        const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 6; lp.frequency.setValueAtTime(f * 12, t); lp.frequency.exponentialRampToValueAtTime(f * 2.5, t + 0.4);
+        [osc('sawtooth', f, 0.35, -9), osc('sawtooth', f, 0.35, 9), osc('square', f / 2, 0.15)].forEach(g => g.connect(lp)); lp.connect(out);
+        out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(v * 0.8, t + 0.02); out.gain.linearRampToValueAtTime(v * 0.55, t + 0.3); sustain = true;
+      } else {
+        [1, 2, 3, 4, 6].forEach((h, i) => osc('sine', f * h, [0.6, 0.4, 0.25, 0.18, 0.1][i]).connect(out));
+        out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(v * 0.6, t + 0.03); sustain = true;
+      }
+      oscs.forEach(o => o.start(t));
+      return { out, oscs, sustain };
+    }
+    preview() { this.noteOn(this.base + 7); setTimeout(() => this.noteOff(this.base + 7), 350); }
+    noteOn(m) {
+      if (this.userDown.has(m)) return;
+      const vc = this.voice(m); this.userDown.set(m, vc);
+      const s = { m, t0: performance.now(), t1: null, user: true }; this.segments.push(s); vc.seg = s;
+      // play-along scoring: does it match what the song is playing right now?
+      const hit = [...this.detected.keys()].some(d => d % 12 === m % 12);
+      if (this.detected.size) {
+        if (hit) { this.combo++; this.score += 10 * Math.min(5, this.combo); this.flash = { m, t: performance.now(), ok: true }; }
+        else { this.combo = 0; this.flash = { m, t: performance.now(), ok: false }; }
+        this.updateScore();
+      }
+    }
+    noteOff(m) {
+      const vc = this.userDown.get(m); if (!vc) return; this.userDown.delete(m);
+      vc.seg.t1 = performance.now();
+      const t = this.ctx.currentTime, rel = vc.sustain ? 0.25 : 0.35;
+      vc.out.gain.cancelScheduledValues(t); vc.out.gain.setValueAtTime(Math.max(0.0005, vc.out.gain.value), t); vc.out.gain.exponentialRampToValueAtTime(0.0005, t + rel);
+      vc.oscs.forEach(o => o.stop(t + rel + 0.05));
+    }
+    updateScore() { document.getElementById('p-score').textContent = this.score + (this.combo > 1 ? `  x${Math.min(5, this.combo)}` : ''); }
+
+    // ---------- drawing ----------
+    loop(t) {
+      requestAnimationFrame(tt => this.loop(tt));
+      if (!this.open || !this.geo) return;
+      this.drawRoll(t); this.drawKeys(t);
+    }
+    css(v) { return getComputedStyle(document.body).getPropertyValue(v).trim(); }
+    drawRoll(now) {
+      const c = this.rollCanvas, g = c.getContext('2d'), dpr = this.dpr, W = c.width / dpr, H = c.height / dpr;
+      g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+      const acc = this.css('--accent'), acc2 = this.css('--accent2');
+      // octave guide lines
+      g.strokeStyle = 'rgba(255,255,255,.05)'; g.lineWidth = 1;
+      for (const [m, k] of this.geo) if (m % 12 === 0) { g.beginPath(); g.moveTo(k.x + .5, 0); g.lineTo(k.x + .5, H); g.stroke(); }
+      const speed = 90; // px per second, notes rise from the keyboard
+      this.segments = this.segments.filter(s => !s.t1 || (now - s.t1) / 1000 * speed < H + 20);
+      for (const s of this.segments) {
+        const k = this.geo.get(s.m); if (!k) continue;
+        const yBottom = H - ((now - (s.t1 || now)) / 1000) * speed;
+        const yTop = H - ((now - s.t0) / 1000) * speed;
+        const x = k.x + (k.black ? 0 : k.w * 0.12), w = k.black ? k.w : k.w * 0.76;
+        const col = s.user ? acc : acc2;
+        g.shadowColor = col; g.shadowBlur = 10; g.fillStyle = col + (s.user ? 'cc' : 'aa');
+        roundRect(g, x, Math.max(-10, yTop), w, Math.max(3, yBottom - yTop), 3); g.fill();
+      }
+      g.shadowBlur = 0;
+    }
+    drawKeys(now) {
+      const c = this.keysCanvas, g = c.getContext('2d'), dpr = this.dpr, W = c.width / dpr, H = c.height / dpr;
+      g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+      const acc = this.css('--accent'), acc2 = this.css('--accent2');
+      const flash = this.flash && now - this.flash.t < 300 ? this.flash : null;
+      const pcLo = this.base, pcHi = this.base + 28;
+      const drawKey = (m, k) => {
+        const h = k.black ? H * 0.62 : H - 2;
+        let fill;
+        if (k.black) { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#1b1f2e'); gr.addColorStop(1, '#05060a'); fill = gr; }
+        else { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#f4f7ff'); gr.addColorStop(1, '#cfd8ea'); fill = gr; }
+        g.fillStyle = fill; roundRect(g, k.x + 1, 0, k.w - 2, h, k.black ? 3 : 5); g.fill();
+        if (this.showScale && this.key && !this.inScale(m)) { g.fillStyle = k.black ? 'rgba(0,0,0,.5)' : 'rgba(10,14,30,.35)'; roundRect(g, k.x + 1, 0, k.w - 2, h, 4); g.fill(); }
+        if (this.showScale && this.key && (m - this.key.tonic) % 12 === 0) { g.fillStyle = acc + '55'; roundRect(g, k.x + 1, h - 8, k.w - 2, 6, 3); g.fill(); }
+        // PC-mapped zone underline
+        if (m >= pcLo && m <= pcHi && !k.black) { g.fillStyle = acc + '33'; g.fillRect(k.x + 1, h - 3, k.w - 2, 3); }
+        const det = this.detected.get(m), user = this.userDown.has(m);
+        if (det || user) {
+          const col = user ? acc : acc2;
+          g.save(); g.shadowColor = col; g.shadowBlur = 22; g.fillStyle = col + (user ? 'ee' : Math.round(120 + (det || 0) * 135).toString(16).padStart(2, '0'));
+          roundRect(g, k.x + 2, k.black ? 1 : 2, k.w - 4, h - 3, 4); g.fill(); g.restore();
+        }
+        if (flash && flash.m === m) { g.fillStyle = flash.ok ? 'rgba(61,255,168,.6)' : 'rgba(255,77,109,.55)'; roundRect(g, k.x + 2, 2, k.w - 4, h - 4, 4); g.fill(); }
+        // labels
+        const pk = this.pcKey(m);
+        g.textAlign = 'center';
+        if (!k.black) {
+          const lab = this.label(m);
+          if (lab && (this.ww > 22 || m % 12 === 0)) {
+            const parts = lab.split(' ');
+            g.fillStyle = det || user ? '#fff' : '#4b5677'; g.font = `600 ${Math.min(11, this.ww * 0.42)}px Segoe UI, sans-serif`;
+            g.fillText(parts[0], k.x + k.w / 2, h - (parts[1] ? 22 : 9));
+            if (parts[1]) { g.fillStyle = det || user ? '#fff' : '#8a6ea8'; g.font = `${Math.min(10, this.ww * 0.38)}px Segoe UI, sans-serif`; g.fillText(parts[1], k.x + k.w / 2, h - 9); }
+          }
+          if (pk) { badge(g, k.x + k.w / 2, h * 0.68 - 10, pk, det ? acc2 : acc, Math.min(10, this.ww * 0.42)); }
+        } else if (pk && this.ww > 14) { badge(g, k.x + k.w / 2, h - 12, pk, det ? acc2 : acc, Math.min(9, this.ww * 0.38)); }
+      };
+      for (const [m, k] of this.geo) if (!k.black) drawKey(m, k);
+      for (const [m, k] of this.geo) if (k.black) drawKey(m, k);
+    }
+  }
+  function roundRect(g, x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); }
+  function badge(g, x, y, text, col, size) {
+    g.font = `700 ${size}px Consolas, monospace`; const w = Math.max(size + 4, g.measureText(text).width + 6);
+    g.fillStyle = col + '30'; g.strokeStyle = col; g.lineWidth = 1; roundRect(g, x - w / 2, y - size, w, size + 5, 3); g.fill(); g.stroke();
+    g.fillStyle = col; g.fillText(text, x, y + 1);
+  }
+  window.PianoSense = PianoSense;
+  window.PianoSense.nameOf = nameOf;
+  window.PianoSense.CODES = [...Object.keys(PC_MAP), 'ArrowLeft', 'ArrowRight'];
+})();

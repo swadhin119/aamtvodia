@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>NeoTube companion</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; font-family: "Segoe UI", system-ui, sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #bubble { position: absolute; left: 50%; top: 4px; max-width: 86%; transform: translate(-50%, 8px) scale(.9); opacity: 0; transition: .25s cubic-bezier(.2,1.4,.4,1);
+    padding: 6px 10px; border-radius: 12px; font-size: 11.5px; line-height: 1.35; color: #eaffff; text-align: center; pointer-events: none;
+    background: rgba(8, 14, 32, .88); border: 1px solid var(--c, #00f0ff); box-shadow: 0 0 14px var(--c, #00f0ff); }
+  #bubble::after { content: ""; position: absolute; left: 50%; bottom: -6px; width: 10px; height: 10px; background: inherit; border-right: 1px solid var(--c, #00f0ff); border-bottom: 1px solid var(--c, #00f0ff); transform: translateX(-50%) rotate(45deg); }
+  #bubble.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+</style>
+<script type="importmap">
+{ "imports": { "three": "../node_modules/three/build/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="bubble"></div>
+<script type="module" src="character.js"></script>
+</body>
+</html>

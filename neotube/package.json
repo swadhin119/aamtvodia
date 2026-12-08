@@ -1,0 +1,70 @@
+{
+  "name": "neotube-x",
+  "productName": "NeoTube X",
+  "version": "1.0.0",
+  "description": "Futuristic YouTube desktop app with a 3D anime companion, live piano note detection, audio FX and more.",
+  "main": "main.js",
+  "author": "NeoTube X",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis portable",
+    "dist:mac": "electron-builder --mac",
+    "dist:linux": "electron-builder --linux AppImage"
+  },
+  "dependencies": {
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.neotube.x",
+    "productName": "NeoTube X",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "webview-preload.js",
+      "src/**/*",
+      "build/icon.png",
+      "!node_modules/three/src/**",
+      "!node_modules/three/examples/**",
+      "!node_modules/three/build/three.webgpu*",
+      "!node_modules/three/build/three.cjs",
+      "!node_modules/three/build/three.module.min.js"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "NeoTube X"
+    },
+    "portable": {
+      "artifactName": "NeoTube-X-Portable-${version}.exe"
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.video"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "AudioVideo"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/swadhin119/aamtvodia.git"
+  }
+}
