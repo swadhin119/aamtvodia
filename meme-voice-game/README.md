@@ -14,6 +14,12 @@ game scores how close the imitation is (dialogue, tone, rhythm, timing). Score b
   8084/8884/8081). Messages are AES-GCM encrypted with a key derived from the room code, and the topic is a hash
   of the code, so others on the public relay cannot find or read a room. Audio is sent as 8-bit mu-law WAV.
 
+## v1.2
+- Two recording engines: native AudioRecord (now tries 5 sources x 5 sample rates, resampled to 16 kHz,
+  reports Android's "silenced" state) and the WebView's getUserMedia (granted via onPermissionRequest).
+  If a take comes back silent the game switches engine automatically and remembers the one that works.
+- 🎤 Mic Test screen: record 3 s, see the live level, play it back, auto-fix, and on-screen diagnostics.
+
 ## v1.1
 - Recording fix: meme audio ships as WAV and is parsed in JS (no reliance on the WebView's audio decoder),
   failed/silent takes show the reason and a retry instead of silently scoring 0, quiet mics are auto-boosted,

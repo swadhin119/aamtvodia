@@ -87,7 +87,7 @@
   const AC = () => Scorer.ctx();
   function unlockAudio() { try { const c = AC(); if (c.state !== 'running') c.resume(); } catch (e) {} }
   // sound setting: 2 = effects + music, 1 = effects only, 0 = all game sounds off (voices still play)
-  G.sound = +(localStorage.getItem('mnSound') ?? 2);
+  G.sound = localStorage.getItem('mnSound') === null ? 2 : +localStorage.getItem('mnSound');
   let sfxBus = null, musicBus = null;
   function OUT() {
     const c = AC();
@@ -446,15 +446,50 @@
     new Int16Array(buf, 44).set(pcm);
     return buf;
   }
+  // Two recording engines: 'native' (Android AudioRecord) and 'web' (WebView getUserMedia).
+  // Phones differ; whichever actually delivers sound is remembered.
   const Mic = {
-    busy: false,
-    async start() { const ok = native ? Rec.start() : await WebRec.start(); this.busy = !!ok; return ok; },
-    level() { return native ? Rec.level() : WebRec.level; },
-    peak() { return native ? Rec.peak() : WebRec.peak; },
-    error() { return native ? Rec.lastError() : WebRec.err; },
-    drain() { return native ? Rec.drain() : WebRec.drain(); },
-    stop() { this.busy = false; return native ? Rec.stop() : WebRec.stop(); }
+    busy: false, cur: null, err: '',
+    get engine() { return native ? (localStorage.getItem('mnMicEngine') || 'native') : 'web'; },
+    set engine(v) { localStorage.setItem('mnMicEngine', v); },
+    other(e) { return e === 'native' ? 'web' : 'native'; },
+    async startWith(e) {
+      this.err = '';
+      let ok = false;
+      try { ok = e === 'native' ? Rec.start() : await WebRec.start(); } catch (x) { this.err = String(x.message || x); }
+      if (!ok && !this.err) this.err = e === 'native' ? Rec.lastError() : WebRec.err;
+      if (ok) { this.cur = e; this.busy = true; }
+      return ok;
+    },
+    // start with the preferred engine, fall back to the other one
+    async start() {
+      const first = this.engine;
+      if (await this.startWith(first)) return true;
+      const err1 = this.err;
+      if (native && await this.startWith(this.other(first))) return true;
+      this.err = err1 || this.err;
+      return false;
+    },
+    level() { return this.cur === 'native' ? Rec.level() : WebRec.level; },
+    peak() { return this.cur === 'native' ? Rec.peak() : WebRec.peak; },
+    error() { return this.err || (this.cur === 'native' ? Rec.lastError() : WebRec.err); },
+    drain() { return this.cur === 'native' ? Rec.drain() : WebRec.drain(); },
+    stop() {
+      this.busy = false;
+      const wav = this.cur === 'native' ? Rec.stop() : WebRec.stop();
+      if (this.cur === 'native' && Rec.lastError()) this.err = Rec.lastError();
+      return wav;
+    },
+    info() {
+      let d = { engine: this.cur || this.engine, peak: +this.peak().toFixed(4), error: this.error() };
+      if (native && this.cur === 'native') { try { d = Object.assign(JSON.parse(Rec.info()), d); } catch (e) {} }
+      if (native) d.perm = App.micAllowed();
+      return d;
+    }
   };
+  function diagText(d) {
+    return Object.entries(d).map(([k, v]) => k + ': ' + v).join(' • ');
+  }
   async function ensureMic() {
     if (!native) return true;
     if (App.micAllowed()) return true;
@@ -467,6 +502,8 @@
     if (code === 'no-permission') return '🎤 Mic permission nahi mili. Settings > Apps > Meme Nakal Star > Permissions > Microphone ON karo.';
     if (code === 'mic-busy') return '🎤 Mic koi aur app use kar raha hai (call, voice recorder, Google Assistant). Usko band karke try karo.';
     if (code === 'silent-mic') return '🎤 Phone ka mic awaaz nahi de raha. Koi aur app mic pakde baitha hai ya mic band hai.';
+    if (code === 'silenced') return '🎤 Android ne mic chup kara diya — koi aur app (call, recorder, Assistant) mic use kar raha hai. Usko band karo.';
+    if (/NotAllowed|Permission/i.test(code)) return '🎤 Mic permission nahi mili. Settings > Apps > Meme Nakal Star > Permissions > Microphone ON karo.';
     return '🎤 Mic start nahi hua (' + (code || 'unknown') + ').';
   }
 
@@ -557,6 +594,81 @@
   }
   function pttVisible() { $('#pttBtn').classList.toggle('hidden', !(G.mode === 'host' || (G.mode === 'client' && G.myId))); }
 
+  // ---------------- mic test screen
+  const MicTest = {
+    wav: '',
+    open(back) {
+      G.micBack = back || 'pHome';
+      this.wav = ''; $('#mtPlay').disabled = true;
+      $('#mtResult').textContent = '"Test karo" dabao aur 3 second bolo: "Hello, mic check, 1 2 3!"';
+      $('#mtResult').className = 'info';
+      this.renderEngine(); $('#mtDiag').textContent = native ? '' : 'Browser mode';
+      show('pMic');
+    },
+    renderEngine() {
+      $$('#pMic [data-eng]').forEach(b => b.classList.toggle('on', b.dataset.eng === Mic.engine));
+      $$('#pMic [data-eng=native]').forEach(b => b.disabled = !native);
+    },
+    async run(engine, secs = 3) {
+      unlockAudio();
+      if (!(await ensureMic())) return null;
+      Music.stop();
+      $('#mtResult').textContent = '🔴 Bolo… (' + (engine === 'web' ? 'WebView mic' : 'Native mic') + ')'; $('#mtResult').className = 'info';
+      const ok = await Mic.startWith(engine);
+      if (!ok) { const d = Mic.info(); d.engine = engine; $('#mtDiag').textContent = diagText(d); return { ok: false, engine, err: Mic.err, peak: 0 }; }
+      const t0 = Date.now();
+      while (Date.now() - t0 < secs * 1000) {
+        const lv = Mic.level();
+        $('#mtLevel').style.width = Math.min(100, Math.max(2, lv * 220)) + '%';
+        $('#mtProg').style.width = ((Date.now() - t0) / (secs * 10)) + '%';
+        await sleep(50);
+      }
+      const d = Mic.info();
+      const wav = Mic.stop();
+      $('#mtLevel').style.width = '0%';
+      let peak = 0;
+      if (wav) { const x = Scorer.parseWav(b64ToAb(wav)); if (x) for (let i = 0; i < x.length; i++) { const a = Math.abs(x[i]); if (a > peak) peak = a; } }
+      d.peak = +peak.toFixed(4); d.bytes = wav ? Math.round(wav.length * .75) : 0;
+      $('#mtDiag').textContent = diagText(d);
+      return { ok: !!wav, engine, wav, peak, err: Mic.error() };
+    },
+    report(r) {
+      const name = r.engine === 'web' ? 'WebView mic' : 'Native mic';
+      if (!r.ok) { $('#mtResult').textContent = '❌ ' + name + ': ' + micErrorText(r.err); $('#mtResult').className = 'warn'; return; }
+      this.wav = r.wav; $('#mtPlay').disabled = false;
+      if (r.peak < 0.002) { $('#mtResult').textContent = '❌ ' + name + ' se bilkul awaaz nahi aayi.'; $('#mtResult').className = 'warn'; }
+      else if (r.peak < 0.03) { $('#mtResult').textContent = '⚠️ ' + name + ' kaam kar raha hai par awaaz dheemi hai (' + Math.round(r.peak * 100) + '%). Paas se bolo. ▶ Suno se check karo.'; $('#mtResult').className = 'info'; Mic.engine = r.engine; }
+      else { $('#mtResult').textContent = '✅ ' + name + ' badhiya kaam kar raha hai! (level ' + Math.round(r.peak * 100) + '%) ▶ Suno dabake apni awaaz suno.'; $('#mtResult').className = 'ok'; Mic.engine = r.engine; SFX.ding(); }
+      this.renderEngine();
+    },
+    async test() { $('#mtTest').disabled = $('#mtFix').disabled = true; this.report(await this.run(Mic.engine) || { ok: false, engine: Mic.engine, err: 'no-permission' }); $('#mtTest').disabled = $('#mtFix').disabled = false; },
+    async autofix() {
+      if (!native) return this.test();
+      $('#mtTest').disabled = $('#mtFix').disabled = true;
+      const results = [];
+      for (const e of ['native', 'web']) {
+        $('#mtResult').textContent = '🔍 ' + (e === 'web' ? 'WebView mic' : 'Native mic') + ' check… bolte raho!';
+        const r = await this.run(e, 2.5);
+        if (!r) break;
+        results.push(r);
+        if (r.ok && r.peak >= 0.03) break;
+      }
+      const best = results.filter(r => r.ok).sort((a, b) => b.peak - a.peak)[0];
+      this.report(best || results[results.length - 1] || { ok: false, engine: 'native', err: 'no-permission' });
+      $('#mtTest').disabled = $('#mtFix').disabled = false;
+    },
+    async play() {
+      if (!this.wav) return;
+      const c = AC(); unlockAudio();
+      const x = Scorer.parseWav(b64ToAb(this.wav));
+      let peak = 0; for (let i = 0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]));
+      const g = peak > 0.001 ? Math.min(30, 0.8 / peak) : 1;
+      const buf = c.createBuffer(1, x.length, 16000), d = buf.getChannelData(0);
+      for (let i = 0; i < x.length; i++) d[i] = x[i] * g;
+      const s = c.createBufferSource(); s.buffer = buf; s.connect(c.destination); s.start();
+    }
+  };
+
   // Player's own turn on THIS device. Resolves {wav, score, parts, silent}.
   function recordTurn(p, m, handoff) {
     return new Promise(resolve => {
@@ -627,7 +739,20 @@
         try { if (wav) res = await Scorer.scoreClip(memeAudioUrl(m), b64ToAb(wav)); else err = Mic.error() || 'empty'; }
         catch (e) { console.error(e); err = e.message || String(e); }
         $('#judging').classList.add('hidden');
+        const diag = Mic.info();
+        if ((!res || res.silent) && native && !G.triedOther && (res ? res.peak < 0.002 : true)) {
+          // nothing came through this engine: switch to the other one automatically
+          G.triedOther = true;
+          Mic.engine = Mic.other(Mic.cur || Mic.engine);
+          $('#retryText').textContent = '🔧 Is phone pe pehla mic tarika kaam nahi kiya. Dusra tarika (' + (Mic.engine === 'web' ? 'WebView mic' : 'Native mic') + ') laga diya — ek baar phir bolo!';
+          $('#retryDiag').textContent = diagText(diag);
+          $('#retryBtn').textContent = '🔁 Phir se bolo';
+          $('#retryBox').classList.remove('hidden');
+          G.recording = false; SFX.oops();
+          return;
+        }
         if (!res || res.silent) {
+          $('#retryDiag').textContent = diagText(diag);
           // nothing usable recorded: explain and let them try again instead of silently giving 0
           const why = err ? micErrorText(err)
             : res.peak < 0.002 ? '🎤 Mic se bilkul awaaz nahi aayi. Phone ka neeche wala mic dhakna mat, aur zor se bolo!'
@@ -639,6 +764,8 @@
           SFX.oops();
           return;
         }
+        G.triedOther = false;
+        Mic.engine = Mic.cur || Mic.engine;   // this engine works: remember it
         finish({ wav, score: res.score, parts: res.parts, silent: false });
       };
     });
@@ -1131,6 +1258,8 @@
     if (go) {
       const v = go.dataset.go;
       if (v === 'leader') openLeader($$('.panel.show').map(p => p.id)[0]);
+      else if (v === 'mictest') MicTest.open($$('.panel.show').map(p => p.id)[0]);
+      else if (v === 'micBack') show(G.micBack || 'pHome');
       else if (v === 'leaderBack') show(G.leaderBack || 'pHome');
       if (v === 'home') show('pHome');
       else if (v === 'how') show('pHow');
@@ -1159,6 +1288,11 @@
   });
   $('#joinManual').onclick = () => doJoin($('#joinIp').value.trim());
   $('#onCreate').onclick = onlineCreate;
+  $('#mtTest').onclick = () => MicTest.test();
+  $('#mtFix').onclick = () => MicTest.autofix();
+  $('#mtPlay').onclick = () => MicTest.play();
+  $$('#pMic [data-eng]').forEach(b => b.onclick = () => { Mic.engine = b.dataset.eng; MicTest.renderEngine(); });
+  $('#retryMicTest').onclick = () => { G.micReturnTurn = true; MicTest.open('pTurn'); };
   $('#muteBtn').onclick = e => {
     e.stopPropagation(); unlockAudio();
     G.sound = (G.sound + 2) % 3; localStorage.setItem('mnSound', G.sound); OUT(); applySound();

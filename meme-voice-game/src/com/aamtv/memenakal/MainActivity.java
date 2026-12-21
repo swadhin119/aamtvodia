@@ -28,6 +28,7 @@ public class MainActivity extends Activity {
     WebView web;
     Recorder recorder;
     NetBridge net;
+    android.webkit.PermissionRequest pendingWebPerm;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -54,7 +55,26 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(net, "Net");
         web.addJavascriptInterface(new AppBridge(), "App");
 
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            // lets the page's getUserMedia (the "WebView mic" engine) use the microphone
+            @Override
+            public void onPermissionRequest(final android.webkit.PermissionRequest request) {
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        if (!request.getOrigin().toString().startsWith(ORIGIN)) { request.deny(); return; }
+                        if (hasMic()) { request.grant(request.getResources()); return; }
+                        pendingWebPerm = request;
+                        if (Build.VERSION.SDK_INT >= 23) requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 8);
+                    }
+                });
+            }
+
+            @Override
+            public boolean onConsoleMessage(android.webkit.ConsoleMessage m) {
+                android.util.Log.d("MemeNakal", m.message() + " @" + m.lineNumber());
+                return true;
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
@@ -131,6 +151,10 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        if (pendingWebPerm != null) {
+            if (hasMic()) pendingWebPerm.grant(pendingWebPerm.getResources()); else pendingWebPerm.deny();
+            pendingWebPerm = null;
+        }
         js("onMicPermission", hasMic() ? "1" : "0");
     }
 

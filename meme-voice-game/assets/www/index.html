@@ -111,8 +111,9 @@
       <button class="btn big purple" data-go="online">🌍 Online Party (Internet)</button>
       <div class="row2">
         <button class="btn gold small" data-go="leader">🏆 Leaderboard</button>
-        <button class="btn ghost small" data-go="how">❓ Kaise khelein</button>
+        <button class="btn blue small" data-go="mictest">🎤 Mic Test</button>
       </div>
+      <button class="btn ghost small" data-go="how">❓ Kaise khelein</button>
     </section>
 
     <section id="pHow" class="panel">
@@ -223,6 +224,8 @@
       <div id="judging" class="hidden">🧑‍⚖️ Judges soch rahe hain…</div>
       <div id="retryBox" class="hidden">
         <div id="retryText" class="warn"></div>
+        <div id="retryDiag" class="diag"></div>
+        <button class="btn ghost small" id="retryMicTest">🎤 Mic Test / Fix karo</button>
         <div class="row2"><button class="btn ghost" id="skipBtn">➡️ Chhodo (0)</button><button class="btn red" id="retryBtn">🔁 Phir se bolo</button></div>
       </div>
     </section>
@@ -263,6 +266,18 @@
       <div class="sub" id="leaderSub"></div>
       <button class="btn gold" data-go="leaderBack">👍 Theek hai</button>
       <button class="btn ghost small" id="resetStats">🗑 Record saaf karo</button>
+    </section>
+
+    <section id="pMic" class="panel">
+      <h2>🎤 Mic Test</h2>
+      <div class="tabs"><button class="tab" data-eng="native">📱 Native mic</button><button class="tab" data-eng="web">🌐 WebView mic</button></div>
+      <div class="meter big"><i id="mtLevel"></i></div>
+      <div class="progress"><i id="mtProg"></i></div>
+      <div id="mtResult" class="info"></div>
+      <div class="row2"><button class="btn red" id="mtTest">⏺ Test karo</button><button class="btn green" id="mtPlay" disabled>▶ Suno</button></div>
+      <button class="btn gold" id="mtFix">🔧 Auto-fix (dono tarike try karo)</button>
+      <div id="mtDiag" class="diag"></div>
+      <button class="btn ghost small" data-go="micBack">← Wapas</button>
     </section>
 
     <section id="pAlert" class="panel slim">
