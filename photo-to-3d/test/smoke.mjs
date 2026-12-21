@@ -1,0 +1,117 @@
+// End-to-end smoke test: launches the Electron app against a mock Gemini server.
+// Run: npm test   (on Linux CI wrap with xvfb-run)
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { _electron: electron } = require('playwright');
+const dir = path.dirname(fileURLToPath(import.meta.url));
+const root = path.join(dir, '..');
+const outDir = process.env.SHOT_DIR || path.join(os.tmpdir(), 'photo-to-3d-shots');
+fs.mkdirSync(outDir, { recursive: true });
+
+const depthB64 = fs.readFileSync(path.join(dir, 'depth.png')).toString('base64');
+const shape = {
+  name: 'Test mug',
+  parts: [
+    { name: 'body', type: 'cylinder', position: [0, 0.5, 0], size: [0.8, 1, 0.8], color: '#d24b3c' },
+    { name: 'handle', type: 'torus', position: [0.5, 0.5, 0], rotation: [0, 0, 90], size: [0.5, 0.5, 0.5], color: '#d24b3c' },
+    { name: 'coffee', type: 'cylinder', position: [0, 0.97, 0], size: [0.72, 0.04, 0.72], color: '#3b2416' }
+  ]
+};
+let seen = [];
+const server = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (c) => (body += c));
+  req.on('end', () => {
+    seen.push({ url: req.url, key: req.headers['x-goog-api-key'], body: JSON.parse(body) });
+    const parts = req.url.includes('image')
+      ? [{ inlineData: { mimeType: 'image/png', data: depthB64 } }]
+      : [{ text: JSON.stringify(shape) }];
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ candidates: [{ content: { parts } }] }));
+  });
+});
+await new Promise((r) => server.listen(0, r));
+const base = `http://127.0.0.1:${server.address().port}/models/`;
+
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'p23d-'));
+const app = await electron.launch({
+  executablePath: process.env.APP_EXE || require('electron'),
+  args: [...(process.env.APP_EXE ? [] : [root]), `--user-data-dir=${userData}`, '--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+  env: { ...process.env, GEMINI_API_BASE: base, GEMINI_API_KEY: 'test-key' }
+});
+const page = await app.firstWindow();
+const errors = [];
+page.on('pageerror', (e) => errors.push(String(e)));
+page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+await page.setViewportSize?.({ width: 1400, height: 880 });
+await page.waitForFunction(() => window.__app);
+
+const assert = (c, m) => { if (!c) throw new Error('ASSERT: ' + m); console.log('ok -', m); };
+
+await page.setInputFiles('#file', path.join(dir, 'sample.jpg'));
+await page.waitForFunction(() => !document.querySelector('#generate').disabled);
+
+// 1. Offline mode
+await page.click('[data-mode=local]');
+await page.click('#generate');
+await page.waitForFunction(() => /triangles/.test(document.querySelector('#stats').textContent));
+assert(true, 'offline relief built: ' + (await page.textContent('#stats')));
+
+// 2. Depth relief via (mock) Gemini
+await page.click('[data-mode=relief]');
+await page.click('#generate');
+await page.waitForFunction(() => document.querySelector('#busy').hidden && !document.querySelector('#depthPreview').hidden);
+await page.waitForTimeout(500);
+const stats = await page.textContent('#stats');
+assert(/Relief mesh/.test(stats), 'gemini relief built: ' + stats);
+const req = seen.at(-1);
+assert(req.url.includes('gemini-2.5-flash-image:generateContent') && req.key === 'test-key', 'depth request hits image model with key');
+assert(req.body.contents[0].parts[0].inlineData.mimeType === 'image/jpeg', 'photo sent as jpeg');
+await page.evaluate(() => { document.querySelector('#rotate').checked = false; });
+await page.evaluate(() => { const c = window.__app; });
+await page.screenshot({ path: path.join(outDir, 'relief.png') });
+
+// Watertight check on the solid relief mesh
+const water = await page.evaluate(() => {
+  const m = window.__app.state.model;
+  const idx = m.geometry.index.array;
+  const cnt = new Map();
+  for (let t = 0; t < idx.length; t += 3) for (let s = 0; s < 3; s++) {
+    const a = idx[t + s], b = idx[t + (s + 1) % 3]; const k = a < b ? a + ',' + b : b + ',' + a;
+    cnt.set(k, (cnt.get(k) || 0) + 1);
+  }
+  let bad = 0; for (const v of cnt.values()) if (v !== 2) bad++;
+  return { tris: idx.length / 3, bad };
+});
+assert(water.tris > 1000 && water.bad === 0, `solid relief is watertight (${water.tris} tris, ${water.bad} open edges)`);
+
+// 3. AI Shape mode
+await page.click('[data-mode=shape]');
+await page.click('#generate');
+await page.waitForFunction(() => /AI Shape/.test(document.querySelector('#stats').textContent));
+assert(seen.at(-1).url.includes('gemini-2.5-flash:generateContent'), 'shape request hits text model');
+assert(seen.at(-1).body.generationConfig.responseSchema, 'structured JSON schema sent');
+await page.waitForTimeout(500);
+await page.screenshot({ path: path.join(outDir, 'shape.png') });
+
+// 4. Exporters produce data
+const sizes = await page.evaluate(async () => {
+  const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
+  const { STLExporter } = await import('three/addons/exporters/STLExporter.js');
+  const m = window.__app.state.model;
+  const glb = await new GLTFExporter().parseAsync(m, { binary: true });
+  const stl = new STLExporter().parse(m, { binary: true });
+  return { glb: glb.byteLength, stl: stl.byteLength };
+});
+assert(sizes.glb > 1000 && sizes.stl > 1000, `exports work (glb ${sizes.glb}B, stl ${sizes.stl}B)`);
+
+assert(errors.length === 0, 'no renderer errors ' + (errors.length ? JSON.stringify(errors) : ''));
+await app.close();
+server.close();
+console.log('All good. Screenshots in', outDir);

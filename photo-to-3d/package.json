@@ -1,0 +1,55 @@
+{
+  "name": "photo-to-3d",
+  "version": "1.0.0",
+  "description": "Photo se 3D model banane wala Windows app (Google Gemini API)",
+  "main": "main.js",
+  "scripts": {
+    "start": "node scripts/vendor.js && electron .",
+    "test": "node test/smoke.mjs",
+    "dist:win": "node scripts/vendor.js && electron-builder --win nsis portable --x64 --publish never",
+    "postinstall": "node scripts/vendor.js"
+  },
+  "keywords": [],
+  "author": "aamtvodia",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "three": "^0.188.0"
+  },
+  "productName": "Photo to 3D",
+  "build": {
+    "appId": "com.aamtvodia.phototo3d",
+    "productName": "Photo to 3D",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**",
+      "renderer/**",
+      "build/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    },
+    "portable": {
+      "artifactName": "PhotoTo3D-Portable-${version}.exe"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/swadhin119/aamtvodia.git"
+  }
+}

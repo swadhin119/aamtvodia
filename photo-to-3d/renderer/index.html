@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self' 'sha256-nzj7mAvEITsaj71GtJT3O7hPlH11SIrRwZYaUYywYdc='; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' data: blob:" />
+  <title>Photo to 3D — Gemini</title>
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
+</head>
+<body>
+  <aside id="panel">
+    <header>
+      <h1>Photo <span>→</span> 3D</h1>
+      <p class="sub">Powered by Google Gemini</p>
+    </header>
+
+    <section>
+      <h2>1. Photo</h2>
+      <label id="drop" class="drop">
+        <input id="file" type="file" accept="image/*" hidden />
+        <img id="photoPreview" alt="" hidden />
+        <span id="dropText">Photo yahan drop karo<br /><small>ya click karke choose karo</small></span>
+      </label>
+    </section>
+
+    <section>
+      <h2>2. Mode</h2>
+      <div class="seg" id="modeSeg">
+        <button data-mode="relief" class="active">Depth Relief</button>
+        <button data-mode="shape">AI Shape</button>
+        <button data-mode="local">Offline</button>
+      </div>
+      <p class="hint" id="modeHint"></p>
+      <button id="generate" class="primary" disabled>Generate 3D Model</button>
+    </section>
+
+    <section id="reliefOpts">
+      <h2>3. Relief Settings</h2>
+      <div class="row"><label>Depth strength</label><input id="strength" type="range" min="0.05" max="1.5" step="0.01" value="0.5" /><output></output></div>
+      <div class="row"><label>Resolution</label><input id="resolution" type="range" min="64" max="512" step="16" value="256" /><output></output></div>
+      <div class="row"><label>Smoothing</label><input id="smooth" type="range" min="0" max="10" step="1" value="2" /><output></output></div>
+      <div class="row"><label>Background cut</label><input id="cutoff" type="range" min="0" max="0.6" step="0.01" value="0.05" /><output></output></div>
+      <div class="row"><label>Base thickness</label><input id="thickness" type="range" min="0.01" max="0.5" step="0.01" value="0.08" /><output></output></div>
+      <div class="checks">
+        <label><input id="invert" type="checkbox" /> Invert depth</label>
+        <label><input id="solid" type="checkbox" checked /> Solid (3D-print ready)</label>
+      </div>
+      <img id="depthPreview" alt="depth map" hidden />
+    </section>
+
+    <section>
+      <h2>Export</h2>
+      <div class="exports">
+        <button data-export="glb" disabled>GLB</button>
+        <button data-export="obj" disabled>OBJ</button>
+        <button data-export="stl" disabled>STL</button>
+      </div>
+    </section>
+
+    <footer>
+      <button id="settingsBtn" class="ghost">⚙ Settings / API key</button>
+    </footer>
+  </aside>
+
+  <main id="viewport">
+    <canvas id="three"></canvas>
+    <div id="toolbar">
+      <label><input id="wire" type="checkbox" /> Wireframe</label>
+      <label><input id="rotate" type="checkbox" /> Auto-rotate</label>
+      <label><input id="texture" type="checkbox" checked /> Texture</label>
+      <button id="resetView" class="ghost small">Reset view</button>
+    </div>
+    <div id="stats"></div>
+    <div id="busy" hidden><div class="spinner"></div><p id="busyText">Gemini kaam kar raha hai…</p></div>
+    <div id="toast" hidden></div>
+  </main>
+
+  <dialog id="settings">
+    <form method="dialog">
+      <h2>Settings</h2>
+      <p class="hint">Free API key yahan se lo: <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a></p>
+      <label>Gemini API key <span id="keyState"></span>
+        <input id="apiKey" type="password" placeholder="AIza…" autocomplete="off" />
+      </label>
+      <label>Text / vision model (AI Shape mode)
+        <input id="textModel" type="text" />
+      </label>
+      <label>Image model (Depth Relief mode)
+        <input id="imageModel" type="text" />
+      </label>
+      <div class="dlgBtns">
+        <button value="cancel" class="ghost">Cancel</button>
+        <button id="saveSettings" value="save" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
