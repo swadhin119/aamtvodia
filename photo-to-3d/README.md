@@ -7,8 +7,8 @@ GLB / OBJ / STL mein export karo (Blender, Windows 3D Viewer, Unity, 3D printing
 
 | Mode | Kya karta hai | Kab use karo |
 |------|---------------|--------------|
-| **Depth Relief** | Gemini image model (`gemini-2.5-flash-image`) photo ka depth map banata hai → photo-textured 3D relief mesh | Face, statue, product, scene — sabse detailed result |
-| **AI Shape** | Gemini vision model (`gemini-2.5-flash`) object ko samajh ke primitives (box, sphere, cylinder, cone, torus, capsule) se poora 360° model banata hai | Simple objects: mug, chair, table, toy, building |
+| **Depth Relief** | Gemini image model (`gemini-3.1-flash-image`) photo ka depth map banata hai → photo-textured 3D relief mesh | Face, statue, product, scene — sabse detailed result |
+| **AI Shape** | Gemini vision model (`gemini-3.5-flash-lite`) object ko samajh ke primitives (box, sphere, cylinder, cone, torus, capsule) se poora 360° model banata hai | Simple objects: mug, chair, table, toy, building |
 | **Offline** | Bina API ke brightness se rough depth estimate | Testing / internet nahi hai |
 
 - Live sliders: depth strength, resolution, smoothing, background cut, base thickness, invert
@@ -22,8 +22,8 @@ GLB / OBJ / STL mein export karo (Blender, Windows 3D Viewer, Unity, 3D printing
 ### Option A — Ready-made .exe (GitHub Actions)
 1. GitHub repo → **Actions** → **Build Photo-to-3D (Windows)** → latest run.
 2. **PhotoTo3D-Windows** artifact download karo. Usme do files hain:
-   - `Photo to 3D Setup 1.0.0.exe` — installer (Start menu + desktop shortcut)
-   - `PhotoTo3D-Portable-1.0.0.exe` — bina install ke chalao
+   - `Photo to 3D Setup 1.0.1.exe` — installer (Start menu + desktop shortcut)
+   - `PhotoTo3D-Portable-1.0.1.exe` — bina install ke chalao
 3. Exe unsigned hai, isliye Windows SmartScreen aaye to **More info → Run anyway**.
 
 ### Option B — Source se chalao
@@ -39,7 +39,9 @@ Khud ka installer: `npm run dist:win` (Windows pe chalao) → `dist\` folder mei
 1. https://aistudio.google.com/apikey pe free key banao.
 2. App mein **⚙ Settings / API key** → key paste → Save.
    (Ya `GEMINI_API_KEY` environment variable set karo.)
-3. Model names Settings mein badal sakte ho, agar Google naye model laaye.
+3. Google purane models band karta rehta hai. Aisa hone par app khud naya model dhoond ke
+   switch kar leta hai aur save kar leta hai. Settings mein **🔍 Auto-detect latest models**
+   se bhi aapki key ke liye available best models chun sakte ho.
 
 ## Use kaise karein
 1. Photo drop karo (subject clear ho, plain background best hai).

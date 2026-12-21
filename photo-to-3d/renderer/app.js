@@ -246,7 +246,9 @@ $('#generate').addEventListener('click', async () => {
       state.depth = await loadImage(`data:${res.mimeType};base64,${res.data}`);
       await showDepthPreview(state.depth);
       rebuildRelief();
-      toast('3D relief ready! Sliders se adjust karo, phir export karo.', 'ok');
+      toast(res.switched
+        ? `3D relief ready! (Purana model band tha — ab "${res.model}" use ho raha hai)`
+        : '3D relief ready! Sliders se adjust karo, phir export karo.', 'ok');
     } else {
       busy(true, `Gemini (${cfg.textModel}) object ko analyse kar raha hai…`);
       const spec = await window.api.shape(state.photoPayload);
@@ -255,7 +257,9 @@ $('#generate').addEventListener('click', async () => {
       group.userData.kind = 'shape';
       state.lastKind = null;
       setModel(group, `AI Shape · "${spec.name || 'object'}" · ${spec.parts.length} parts`);
-      toast(`Model ready: ${spec.parts.length} parts`, 'ok');
+      toast(spec.switched
+        ? `Model ready: ${spec.parts.length} parts (Purana model band tha — ab "${spec.model}" use ho raha hai)`
+        : `Model ready: ${spec.parts.length} parts`, 'ok');
     }
   } catch (e) {
     console.error(e);
@@ -303,6 +307,29 @@ async function openSettings() {
   dlg.showModal();
 }
 $('#settingsBtn').addEventListener('click', openSettings);
+
+async function detectModels() {
+  const st = $('#detectState');
+  // Save a freshly typed key first so detection can use it.
+  if ($('#apiKey').value.trim()) {
+    await window.api.setConfig({ apiKey: $('#apiKey').value });
+    $('#apiKey').value = '';
+    $('#keyState').textContent = '✔ saved'; $('#keyState').style.color = '#3ccf8e';
+  }
+  st.textContent = 'Google se model list la raha hoon…';
+  try {
+    const r = await window.api.detectModels();
+    const fill = (id, list) => ($(id).innerHTML = list.map((n) => `<option value="${n}">`).join(''));
+    fill('#textModels', r.all.filter((n) => !/image/.test(n)));
+    fill('#imageModels', r.all.filter((n) => /image|banana/.test(n)));
+    if (r.text) $('#textModel').value = r.text;
+    if (r.image) $('#imageModel').value = r.image;
+    st.textContent = `✔ ${r.all.length} models mile. Best chune: ${r.text || '—'} / ${r.image || '—'}. Save dabao.`;
+  } catch (e) {
+    st.textContent = '✖ ' + cleanErr(e);
+  }
+}
+$('#detectModels').addEventListener('click', detectModels);
 dlg.addEventListener('close', async () => {
   if (dlg.returnValue !== 'save') return;
   const cfg = await window.api.setConfig({

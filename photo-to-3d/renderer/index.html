@@ -84,11 +84,15 @@
         <input id="apiKey" type="password" placeholder="AIza…" autocomplete="off" />
       </label>
       <label>Text / vision model (AI Shape mode)
-        <input id="textModel" type="text" />
+        <input id="textModel" type="text" list="textModels" />
       </label>
       <label>Image model (Depth Relief mode)
-        <input id="imageModel" type="text" />
+        <input id="imageModel" type="text" list="imageModels" />
       </label>
+      <datalist id="textModels"></datalist>
+      <datalist id="imageModels"></datalist>
+      <button id="detectModels" type="button" class="ghost small detect">🔍 Auto-detect latest models</button>
+      <p class="hint" id="detectState">Agar koi model band ho jaye, app khud naya model dhoond ke switch kar leta hai.</p>
       <div class="dlgBtns">
         <button value="cancel" class="ghost">Cancel</button>
         <button id="saveSettings" value="save" class="primary">Save</button>

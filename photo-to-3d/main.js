@@ -3,12 +3,18 @@ const path = require('path');
 const fs = require('fs');
 const gemini = require('./src/gemini');
 
-const DEFAULTS = { textModel: 'gemini-2.5-flash', imageModel: 'gemini-2.5-flash-image' };
+// Defaults only; if Google retires a model the app auto-switches (see src/gemini.js).
+const DEFAULTS = { textModel: 'gemini-3.5-flash-lite', imageModel: 'gemini-3.1-flash-image' };
+const RETIRED = ['gemini-2.5-flash', 'gemini-2.5-flash-image'];
 const configFile = () => path.join(app.getPath('userData'), 'config.json');
 
 function readConfig() {
-  try { return { ...DEFAULTS, ...JSON.parse(fs.readFileSync(configFile(), 'utf8')) }; }
-  catch { return { ...DEFAULTS }; }
+  let cfg;
+  try { cfg = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(configFile(), 'utf8')) }; }
+  catch { cfg = { ...DEFAULTS }; }
+  if (RETIRED.includes(cfg.textModel)) cfg.textModel = DEFAULTS.textModel;
+  if (RETIRED.includes(cfg.imageModel)) cfg.imageModel = DEFAULTS.imageModel;
+  return cfg;
 }
 function writeConfig(cfg) {
   fs.mkdirSync(path.dirname(configFile()), { recursive: true });
@@ -66,8 +72,18 @@ ipcMain.handle('config:set', (_e, { apiKey, textModel, imageModel }) => {
   return { hasKey: !!getApiKey(), textModel: cfg.textModel, imageModel: cfg.imageModel };
 });
 
-ipcMain.handle('gemini:depth', (_e, img) => gemini.generateDepthMap(getApiKey(), readConfig().imageModel, img));
-ipcMain.handle('gemini:shape', (_e, img) => gemini.generateShape(getApiKey(), readConfig().textModel, img));
+// Remember a model the app had to switch to, so the next call uses it directly.
+function remember(field, { result, model }) {
+  const cfg = readConfig();
+  const switched = cfg[field] !== model;
+  if (switched) { cfg[field] = model; writeConfig(cfg); }
+  return { ...result, model, switched };
+}
+ipcMain.handle('gemini:depth', async (_e, img) =>
+  remember('imageModel', await gemini.generateDepthMap(getApiKey(), readConfig().imageModel, img)));
+ipcMain.handle('gemini:shape', async (_e, img) =>
+  remember('textModel', await gemini.generateShape(getApiKey(), readConfig().textModel, img)));
+ipcMain.handle('gemini:models', () => gemini.detectModels(getApiKey()));
 
 ipcMain.handle('file:save', async (e, { defaultName, filters, data }) => {
   const win = BrowserWindow.fromWebContents(e.sender);

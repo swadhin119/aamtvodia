@@ -24,11 +24,18 @@ const shape = {
   ]
 };
 let seen = [];
+const LIST = ['gemini-2.5-flash', 'gemini-4-flash', 'gemini-4-flash-preview', 'gemini-4-flash-image', 'imagen-5', 'gemini-embedding-2']
+  .map((n) => ({ name: 'models/' + n, supportedGenerationMethods: ['generateContent'] }));
+const fail = (res, msg) => { res.statusCode = 404; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ error: { code: 404, message: msg } })); };
 const server = http.createServer((req, res) => {
   let body = '';
   req.on('data', (c) => (body += c));
   req.on('end', () => {
+    if (req.method === 'GET') { res.setHeader('Content-Type', 'application/json'); return res.end(JSON.stringify({ models: LIST })); }
     seen.push({ url: req.url, key: req.headers['x-goog-api-key'], body: JSON.parse(body) });
+    // Simulate Google retiring the default models.
+    if (req.url.includes('gemini-3.5-flash-lite:')) return fail(res, 'This model models/gemini-3.5-flash-lite is no longer available to new users. Please update your code to use models/gemini-4-flash for the latest features.');
+    if (req.url.includes('gemini-3.1-flash-image:')) return fail(res, 'models/gemini-3.1-flash-image is not found for API version v1beta.');
     const parts = req.url.includes('image')
       ? [{ inlineData: { mimeType: 'image/png', data: depthB64 } }]
       : [{ text: JSON.stringify(shape) }];
@@ -71,7 +78,8 @@ await page.waitForTimeout(500);
 const stats = await page.textContent('#stats');
 assert(/Relief mesh/.test(stats), 'gemini relief built: ' + stats);
 const req = seen.at(-1);
-assert(req.url.includes('gemini-2.5-flash-image:generateContent') && req.key === 'test-key', 'depth request hits image model with key');
+assert(req.url.includes('gemini-4-flash-image:generateContent') && req.key === 'test-key', 'retired image model → auto-switched via model list');
+assert(/gemini-4-flash-image/.test(await page.textContent('#toast')), 'user told about model switch');
 assert(req.body.contents[0].parts[0].inlineData.mimeType === 'image/jpeg', 'photo sent as jpeg');
 await page.evaluate(() => { document.querySelector('#rotate').checked = false; });
 await page.evaluate(() => { const c = window.__app; });
@@ -95,7 +103,11 @@ assert(water.tris > 1000 && water.bad === 0, `solid relief is watertight (${wate
 await page.click('[data-mode=shape]');
 await page.click('#generate');
 await page.waitForFunction(() => /AI Shape/.test(document.querySelector('#stats').textContent));
-assert(seen.at(-1).url.includes('gemini-2.5-flash:generateContent'), 'shape request hits text model');
+assert(seen.at(-1).url.includes('/gemini-4-flash:generateContent'), 'retired text model → auto-switched via error hint');
+const cfg = await page.evaluate(() => window.api.getConfig());
+assert(cfg.textModel === 'gemini-4-flash' && cfg.imageModel === 'gemini-4-flash-image', 'new models saved to settings');
+const det = await page.evaluate(() => window.api.detectModels());
+assert(det.text === 'gemini-4-flash' && det.image === 'gemini-4-flash-image', 'auto-detect picks stable models');
 assert(seen.at(-1).body.generationConfig.responseSchema, 'structured JSON schema sent');
 await page.waitForTimeout(500);
 await page.screenshot({ path: path.join(outDir, 'shape.png') });

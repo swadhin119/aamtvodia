@@ -71,3 +71,4 @@ dialog input { width: 100%; margin-top: 5px; padding: 9px 10px; border-radius: 8
 #keyState { float: right; font-size: 12px; }
 .dlgBtns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 .dlgBtns button.primary { width: auto; margin: 0; padding: 8px 18px; }
+.detect { margin-top: 12px; }
