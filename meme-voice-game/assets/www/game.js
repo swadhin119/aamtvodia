@@ -27,8 +27,10 @@
   window.G = G;
 
   // ------------------------------------------------------------------ UI helpers
+  const MUSIC_PANELS = ['pHome', 'pHow', 'pSetup', 'pHost', 'pJoin', 'pWait', 'pOnline', 'pLeader', 'pBoard', 'pFinal'];
   function show(id) {
     $$('.panel').forEach(p => p.classList.toggle('show', p.id === id));
+    if (MUSIC_PANELS.includes(id) && typeof Music !== 'undefined') Music.start();
   }
   function hidePanels() { $$('.panel').forEach(p => p.classList.remove('show')); }
   let toastT;
@@ -48,6 +50,7 @@
   function shuffle(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; }
   const memeById = id => G.memes.find(m => m.id === id);
   const memeUrl = m => 'memes/' + m.id + '.mp4';
+  const memeAudioUrl = m => 'memes/' + m.id + '.wav';
   const playerById = id => G.players.find(p => p.id === id);
 
   function b64ToAb(b64) {
@@ -80,55 +83,173 @@
     } catch (e) { return b64; }
   }
 
-  // ------------------------------------------------------------------ sound effects
+  // ------------------------------------------------------------------ sound: effects + music
   const AC = () => Scorer.ctx();
   function unlockAudio() { try { const c = AC(); if (c.state !== 'running') c.resume(); } catch (e) {} }
+  // sound setting: 2 = effects + music, 1 = effects only, 0 = all game sounds off (voices still play)
+  G.sound = +(localStorage.getItem('mnSound') ?? 2);
+  let sfxBus = null, musicBus = null;
+  function OUT() {
+    const c = AC();
+    if (!sfxBus) { sfxBus = c.createGain(); sfxBus.connect(c.destination); musicBus = c.createGain(); musicBus.connect(c.destination); applySound(); }
+    return sfxBus;
+  }
+  function applySound() {
+    if (!sfxBus) return;
+    sfxBus.gain.value = G.sound > 0 ? 1 : 0;
+    musicBus.gain.value = G.sound > 1 ? 1 : 0;
+    $('#muteBtn').textContent = ['🔇', '🔊', '🔊🎵'][G.sound];
+  }
   function noiseBuf(sec) {
-    const c = AC(), b = c.createBuffer(1, c.sampleRate * sec, c.sampleRate), d = b.getChannelData(0);
+    const c = AC(), b = c.createBuffer(1, Math.max(1, c.sampleRate * sec), c.sampleRate), d = b.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     return b;
   }
-  function tone(freq, dur, type = 'sine', vol = .25, when = 0) {
+  let _noise = null; const NOISE = () => _noise || (_noise = noiseBuf(2));
+  function tone(freq, dur, type = 'sine', vol = .25, when = 0, dest) {
     const c = AC(), o = c.createOscillator(), g = c.createGain(), t = c.currentTime + when;
     o.type = type; o.frequency.value = freq; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + dur);
-    o.connect(g).connect(c.destination); o.start(t); o.stop(t + dur + .05);
+    o.connect(g).connect(dest || OUT()); o.start(t); o.stop(t + dur + .05);
+    return o;
+  }
+  function noiseHit(when, dur, vol, type, freq, q = 1, dest) {
+    const c = AC(), s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), t = c.currentTime + when;
+    s.buffer = NOISE(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + dur);
+    s.connect(f).connect(g).connect(dest || OUT()); s.start(t, Math.random()); s.stop(t + dur + .05);
   }
   const SFX = {
+    click() { tone(1200, .05, 'square', .05); tone(700, .06, 'triangle', .06, .02); },
     beep() { tone(880, .18, 'square', .12); },
-    go() { tone(1320, .35, 'square', .14); },
+    go() { tone(1320, .3, 'square', .12); tone(1760, .3, 'square', .08, .08); },
+    blip() { tone(1500, .08, 'sine', .15); },
+    tick() { tone(2200 + Math.random() * 400, .03, 'square', .04); },
     ding() { [523, 659, 784, 1047].forEach((f, i) => tone(f, .6, 'triangle', .18, i * .07)); },
+    oops() { tone(400, .15, 'square', .1); tone(300, .25, 'square', .1, .15); },
+    turn() { [392, 523, 659].forEach((f, i) => tone(f, .25, 'square', .08, i * .09)); },
+    fanfare() {
+      const n = [[523, 0], [523, .12], [523, .24], [659, .36], [784, .6], [659, .78], [784, .9]];
+      n.forEach(([f, t]) => { tone(f, .35, 'sawtooth', .07, t); tone(f / 2, .35, 'square', .04, t); });
+      this.cymbal(.9);
+    },
+    victory() {
+      const n = [523, 659, 784, 1047, 784, 1047, 1319];
+      n.forEach((f, i) => { tone(f, .4, 'square', .07, i * .13); tone(f * 1.5, .4, 'triangle', .05, i * .13); });
+      [262, 330, 392].forEach(f => tone(f, 1.6, 'sawtooth', .05, .9));
+      this.cymbal(.9);
+    },
+    cymbal(when = 0) { noiseHit(when, 1.2, .18, 'highpass', 6000, .7); },
     applause(sec = 2.6, vol = .5) {
-      const c = AC(), nb = noiseBuf(.06);
+      const c = AC();
       for (let i = 0; i < sec * 70; i++) {
-        const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), t = c.currentTime + Math.random() * sec;
-        s.buffer = nb; f.type = 'bandpass'; f.frequency.value = 900 + Math.random() * 2200; f.Q.value = 1.2;
-        const fade = 1 - (t - c.currentTime) / (sec * 1.2);
-        g.gain.setValueAtTime(vol * fade * (.4 + Math.random() * .6), t); g.gain.exponentialRampToValueAtTime(.001, t + .05);
-        s.connect(f).connect(g).connect(c.destination); s.start(t);
+        const t = Math.random() * sec, fade = 1 - t / (sec * 1.2);
+        noiseHit(t, .05, vol * fade * (.4 + Math.random() * .6), 'bandpass', 900 + Math.random() * 2200, 1.2);
       }
+      for (let i = 0; i < 5; i++) tone(1800 + Math.random() * 900, .25, 'sine', .03, Math.random() * sec); // whistles
+    },
+    // crowd laughing: bursts of vowel-like "ha" sounds
+    laugh(sec = 2) {
+      const c = AC();
+      for (let v = 0; v < 6; v++) {
+        const base = 140 + Math.random() * 160, start = Math.random() * .4;
+        for (let t = start; t < sec; t += .17 + Math.random() * .08) {
+          const o = c.createOscillator(), f1 = c.createBiquadFilter(), g = c.createGain(), at = c.currentTime + t;
+          o.type = 'sawtooth'; o.frequency.setValueAtTime(base * (1.1 - t / sec * .2), at);
+          f1.type = 'bandpass'; f1.frequency.value = 800 + Math.random() * 300; f1.Q.value = 3;
+          g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(.05 * (1 - t / sec), at + .02); g.gain.exponentialRampToValueAtTime(.001, at + .13);
+          o.connect(f1).connect(g).connect(OUT()); o.start(at); o.stop(at + .15);
+          noiseHit(t, .04, .03, 'bandpass', 2500, 2);
+        }
+      }
+    },
+    airhorn() {
+      const c = AC(), t = c.currentTime;
+      [[0, .45], [.55, .2], [.8, .9]].forEach(([w, d]) => {
+        [466, 470, 932].forEach(f => {
+          const o = c.createOscillator(), g = c.createGain(), lfo = c.createOscillator(), lg = c.createGain();
+          o.type = 'sawtooth'; o.frequency.value = f; lfo.frequency.value = 7; lg.gain.value = 6; lfo.connect(lg).connect(o.frequency);
+          g.gain.setValueAtTime(0, t + w); g.gain.linearRampToValueAtTime(.07, t + w + .02); g.gain.setValueAtTime(.07, t + w + d - .05); g.gain.linearRampToValueAtTime(0, t + w + d);
+          o.connect(g).connect(OUT()); o.start(t + w); lfo.start(t + w); o.stop(t + w + d + .05); lfo.stop(t + w + d + .05);
+        });
+      });
+    },
+    // sad trombone "wah wah wah waaah"
+    trombone() {
+      const c = AC(), t0 = c.currentTime;
+      [[294, 0, .35], [277, .4, .35], [262, .8, .35], [247, 1.2, 1.1]].forEach(([f, w, d], i) => {
+        const o = c.createOscillator(), lp = c.createBiquadFilter(), g = c.createGain(), t = t0 + w;
+        o.type = 'sawtooth'; o.frequency.setValueAtTime(f, t);
+        if (i === 3) { const l = c.createOscillator(), lg = c.createGain(); l.frequency.value = 5; lg.gain.value = 5; l.connect(lg).connect(o.frequency); l.start(t); l.stop(t + d); o.frequency.linearRampToValueAtTime(f * .94, t + d); }
+        lp.type = 'lowpass'; lp.frequency.setValueAtTime(400, t); lp.frequency.linearRampToValueAtTime(1400, t + .1); lp.frequency.linearRampToValueAtTime(500, t + d);
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.16, t + .04); g.gain.setValueAtTime(.16, t + d - .08); g.gain.linearRampToValueAtTime(0, t + d);
+        o.connect(lp).connect(g).connect(OUT()); o.start(t); o.stop(t + d + .05);
+      });
     },
     boo() {
       const c = AC(), t = c.currentTime, g = c.createGain(), lp = c.createBiquadFilter();
-      lp.type = 'lowpass'; lp.frequency.value = 700; g.gain.setValueAtTime(.0, t); g.gain.linearRampToValueAtTime(.22, t + .2);
-      g.gain.linearRampToValueAtTime(0, t + 1.6); lp.connect(g).connect(c.destination);
+      lp.type = 'lowpass'; lp.frequency.value = 700; g.gain.setValueAtTime(.0, t); g.gain.linearRampToValueAtTime(.16, t + .2);
+      g.gain.linearRampToValueAtTime(0, t + 1.6); lp.connect(g).connect(OUT());
       [150, 157, 196, 203].forEach(f => { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(f, t); o.frequency.linearRampToValueAtTime(f * .7, t + 1.6); o.connect(lp); o.start(t); o.stop(t + 1.7); });
     },
+    splat() { noiseHit(0, .25, .3, 'lowpass', 600, 1); tone(90, .2, 'sine', .3); },
     drumroll(sec = 1.3) {
-      const c = AC(), nb = noiseBuf(.04);
-      for (let t0 = 0; t0 < sec; t0 += .045) {
-        const s = c.createBufferSource(), g = c.createGain(), f = c.createBiquadFilter(), t = c.currentTime + t0;
-        s.buffer = nb; f.type = 'lowpass'; f.frequency.value = 1800; g.gain.setValueAtTime(.12 + .18 * t0 / sec, t); g.gain.exponentialRampToValueAtTime(.001, t + .04);
-        s.connect(f).connect(g).connect(c.destination); s.start(t);
-      }
-      const s = c.createBufferSource(), g = c.createGain(), t = c.currentTime + sec;
-      s.buffer = noiseBuf(1.2); g.gain.setValueAtTime(.3, t); g.gain.exponentialRampToValueAtTime(.001, t + 1.1);
-      s.connect(g).connect(c.destination); s.start(t);
+      for (let t0 = 0; t0 < sec; t0 += .045) noiseHit(t0, .04, .12 + .18 * t0 / sec, 'lowpass', 1800);
+      noiseHit(sec, 1.1, .3, 'highpass', 3000, .7); tone(60, .5, 'sine', .4, sec);
     },
     whoosh() {
       const c = AC(), s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), t = c.currentTime;
-      s.buffer = noiseBuf(.5); f.type = 'bandpass'; f.frequency.setValueAtTime(300, t); f.frequency.exponentialRampToValueAtTime(3000, t + .4);
-      g.gain.setValueAtTime(.25, t); g.gain.exponentialRampToValueAtTime(.001, t + .45); s.connect(f).connect(g).connect(c.destination); s.start(t);
+      s.buffer = NOISE(); f.type = 'bandpass'; f.frequency.setValueAtTime(300, t); f.frequency.exponentialRampToValueAtTime(3000, t + .4);
+      g.gain.setValueAtTime(.2, t); g.gain.exponentialRampToValueAtTime(.001, t + .45); s.connect(f).connect(g).connect(OUT()); s.start(t); s.stop(t + .5);
+    },
+    record() { tone(988, .12, 'sine', .15); tone(1319, .2, 'sine', .15, .12); }
+  };
+
+  // background music: a small procedural loop (menus, lobby, scoreboard)
+  const Music = {
+    on: false, step: 0, next: 0, timer: null, ducked: false, gain: null,
+    bpm: 112,
+    chords: [[220, 277, 330], [196, 247, 294], [175, 220, 262], [196, 247, 294]],
+    start() {
+      if (this.on) return;
+      try { OUT(); } catch (e) { return; }
+      const c = AC();
+      this.gain = c.createGain(); this.gain.gain.value = this.ducked ? .25 : 1; this.gain.connect(musicBus);
+      this.on = true; this.step = 0; this.next = c.currentTime + .1;
+      this.timer = setInterval(() => this.sched(), 60);
+    },
+    stop() {
+      if (!this.on) return;
+      this.on = false; clearInterval(this.timer);
+      const g = this.gain, c = AC();
+      g.gain.setTargetAtTime(0, c.currentTime, .15); setTimeout(() => g.disconnect(), 800);
+    },
+    duck(on) { this.ducked = on; if (this.gain) this.gain.gain.setTargetAtTime(on ? .2 : 1, AC().currentTime, .1); },
+    sched() {
+      const c = AC(), spb = 60 / this.bpm / 2;
+      while (this.next < c.currentTime + .25) {
+        const s = this.step, t = this.next - c.currentTime, ch = this.chords[Math.floor(s / 8) % 4];
+        if (s % 8 === 0 || s % 8 === 3 || s % 8 === 6) tone(ch[0] / 2, spb * 1.6, 'triangle', .09, t, this.gain);        // bass
+        if (s % 2 === 0) tone(ch[(s / 2) % 3] * 2, spb * .9, 'square', .018, t, this.gain);                                  // arp
+        if (s % 4 === 2) tone(ch[1], spb * 2, 'sine', .03, t, this.gain);
+        if (s % 2 === 1) noiseHit(t, .03, .025, 'highpass', 8000, .7, this.gain);                                           // hat
+        if (s % 8 === 4) noiseHit(t, .12, .06, 'bandpass', 1800, .8, this.gain);                                           // snare
+        if (s % 8 === 0) tone(55, .18, 'sine', .14, t, this.gain);                                                         // kick
+        this.step++; this.next += spb;
+      }
     }
+  };
+  // quiet crowd murmur during the show
+  const Crowd = {
+    node: null,
+    start() {
+      if (this.node) return;
+      try {
+        const c = AC(), s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+        s.buffer = NOISE(); s.loop = true; f.type = 'bandpass'; f.frequency.value = 500; f.Q.value = .6; g.gain.value = .018;
+        s.connect(f).connect(g).connect(OUT()); s.start(); this.node = s;
+      } catch (e) {}
+    },
+    stop() { if (this.node) { try { this.node.stop(); } catch (e) {} this.node = null; } }
   };
 
   // ------------------------------------------------------------------ stage
@@ -221,6 +342,7 @@
         fx.appendChild(d);
         setTimeout(() => {
           d.remove();
+          SFX.splat();
           const s = document.createElement('div'); s.className = 'splat'; s.textContent = '💥';
           s.style.left = (sx + tx - 20) + 'px'; s.style.top = (window.innerHeight * .95 + ty - window.innerHeight * .05 - 30) + 'px';
           fx.appendChild(s); setTimeout(() => s.remove(), 1500);
@@ -274,109 +396,250 @@
 
   // ------------------------------------------------------------------ recording
   const WebRec = {
-    stream: null, node: null, src: null, chunks: [], level: 0,
+    stream: null, node: null, src: null, chunks: [], level: 0, peak: 0, drainedIdx: 0, err: '',
     async start() {
+      this.err = '';
       try {
-        this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false } });
-      } catch (e) { return false; }
-      const c = AC(); this.chunks = []; this.rate = c.sampleRate;
+        this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+      } catch (e) { this.err = e.name === 'NotAllowedError' ? 'no-permission' : 'mic-busy'; return false; }
+      const c = AC(); this.chunks = []; this.rate = c.sampleRate; this.peak = 0; this.drainedIdx = 0;
       this.src = c.createMediaStreamSource(this.stream);
-      this.node = c.createScriptProcessor(4096, 1, 1);
+      this.node = c.createScriptProcessor(2048, 1, 1);
       this.node.onaudioprocess = e => {
         const d = e.inputBuffer.getChannelData(0); this.chunks.push(new Float32Array(d));
-        let s = 0; for (let i = 0; i < d.length; i++) s += d[i] * d[i];
-        this.level = Math.min(1, Math.sqrt(s / d.length) * 4);
+        let s = 0, mx = 0; for (let i = 0; i < d.length; i++) { s += d[i] * d[i]; const a = Math.abs(d[i]); if (a > mx) mx = a; }
+        this.level = Math.min(1, Math.sqrt(s / d.length) * 5); if (mx > this.peak) this.peak = mx;
       };
       const mute = c.createGain(); mute.gain.value = 0;
       this.src.connect(this.node); this.node.connect(mute).connect(c.destination);
       return true;
     },
+    pcm16(chunks) {
+      const len = chunks.reduce((a, c) => a + c.length, 0), all = new Float32Array(len);
+      let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+      const ratio = this.rate / 16000, n = Math.floor(len / ratio), pcm = new Int16Array(n);
+      for (let i = 0; i < n; i++) pcm[i] = Math.max(-32768, Math.min(32767, all[Math.floor(i * ratio)] * 32767));
+      return pcm;
+    },
+    drain() {
+      if (!this.node || this.drainedIdx >= this.chunks.length) return '';
+      const pcm = this.pcm16(this.chunks.slice(this.drainedIdx)); this.drainedIdx = this.chunks.length;
+      return abToB64(pcm.buffer);
+    },
     stop() {
       if (!this.node) return '';
       this.node.disconnect(); this.src.disconnect(); this.stream.getTracks().forEach(t => t.stop()); this.node = null;
-      const len = this.chunks.reduce((a, c) => a + c.length, 0), all = new Float32Array(len);
-      let o = 0; for (const c of this.chunks) { all.set(c, o); o += c.length; }
-      const ratio = this.rate / 16000, n = Math.floor(len / ratio), pcm = new Int16Array(n);
-      for (let i = 0; i < n; i++) pcm[i] = Math.max(-32768, Math.min(32767, all[Math.floor(i * ratio)] * 32767));
-      const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
-      const str = (o, s) => { for (let i = 0; i < 4; i++) v.setUint8(o + i, s.charCodeAt(i)); };
-      str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt '); v.setUint32(16, 16, true);
-      v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 16000, true); v.setUint32(28, 32000, true);
-      v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * 2, true);
-      new Int16Array(buf, 44).set(pcm);
-      let bin = ''; const u = new Uint8Array(buf);
-      for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
-      return btoa(bin);
+      return abToB64(pcmToWav(this.pcm16(this.chunks), 16000));
     }
   };
+  function abToB64(buf) {
+    const u = new Uint8Array(buf); let bin = '';
+    for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+  function pcmToWav(pcm, rate) {
+    const n = pcm.length, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    const str = (o, s) => { for (let i = 0; i < 4; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt '); v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
+    v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * 2, true);
+    new Int16Array(buf, 44).set(pcm);
+    return buf;
+  }
   const Mic = {
-    async start() { return native ? Rec.start() : WebRec.start(); },
+    busy: false,
+    async start() { const ok = native ? Rec.start() : await WebRec.start(); this.busy = !!ok; return ok; },
     level() { return native ? Rec.level() : WebRec.level; },
-    stop() { return native ? Rec.stop() : WebRec.stop(); }
+    peak() { return native ? Rec.peak() : WebRec.peak; },
+    error() { return native ? Rec.lastError() : WebRec.err; },
+    drain() { return native ? Rec.drain() : WebRec.drain(); },
+    stop() { this.busy = false; return native ? Rec.stop() : WebRec.stop(); }
   };
   async function ensureMic() {
     if (!native) return true;
     if (App.micAllowed()) return true;
     App.askMic();
-    const ok = await new Promise(res => { window.onMicPermission = v => res(v === '1'); setTimeout(() => res(App.micAllowed()), 15000); });
-    if (!ok) toast('🎤 Mic permission chahiye! Settings > Apps > Meme Nakal Star > Permissions', 5000);
+    const ok = await new Promise(res => { window.onMicPermission = v => res(v === '1'); setTimeout(() => res(App.micAllowed()), 20000); });
+    if (!ok && await confirmBox('🎤 Mic permission band hai. Bina mic ke nakal record nahi hogi. Settings kholein?')) App.openSettings();
     return ok;
   }
+  function micErrorText(code) {
+    if (code === 'no-permission') return '🎤 Mic permission nahi mili. Settings > Apps > Meme Nakal Star > Permissions > Microphone ON karo.';
+    if (code === 'mic-busy') return '🎤 Mic koi aur app use kar raha hai (call, voice recorder, Google Assistant). Usko band karke try karo.';
+    if (code === 'silent-mic') return '🎤 Phone ka mic awaaz nahi de raha. Koi aur app mic pakde baitha hai ya mic band hai.';
+    return '🎤 Mic start nahi hua (' + (code || 'unknown') + ').';
+  }
+
+  // ------------------------------------------------------------------ live voice (others hear you while you speak)
+  const Live = {
+    seq: 0, timer: null, players: {}, ptt: false,
+    // PCM16 16k base64 -> mu-law 8k base64
+    pack(b64) {
+      const u = b64ToAb(b64), v = new DataView(u), n = (u.byteLength >> 2), out = new Uint8Array(n);
+      for (let i = 0; i < n; i++) {
+        let x = (v.getInt16(4 * i, true) + v.getInt16(4 * i + 2, true)) >> 1, sign = 0;
+        if (x < 0) { sign = 0x80; x = -x; }
+        x = Math.min(32635, x) + 132;
+        let exp = 7; for (let m = 0x4000; (x & m) === 0 && exp > 0; m >>= 1) exp--;
+        out[i] = ~(sign | (exp << 4) | ((x >> (exp + 3)) & 0x0f)) & 0xff;
+      }
+      return abToB64(out.buffer);
+    },
+    isParty() { return (G.mode === 'host' || G.mode === 'client') && NET; },
+    myPid() { return G.mode === 'host' ? 'host' : G.myId; },
+    // stream my mic every 200 ms while recording / holding push-to-talk
+    begin(ptt) {
+      this.end();
+      if (!this.isParty()) return;
+      this.ptt = ptt;
+      this.timer = setInterval(() => this.flush(), 200);
+    },
+    flush() {
+      const d = Mic.drain();
+      if (!d || !this.isParty()) return;
+      const msg = JSON.stringify({ t: 'live', pid: this.myPid(), s: this.seq++, a: this.pack(d), ptt: this.ptt ? 1 : 0 });
+      if (G.mode === 'host') NET.broadcast(msg); else NET.send(msg);
+    },
+    end() { if (this.timer) { clearInterval(this.timer); this.timer = null; this.flush(); } },
+    // play someone else's live chunk
+    play(msg) {
+      if (msg.pid === this.myPid() || Mic.busy) return;     // never play into my own mic
+      const c = AC(); unlockAudio();
+      const bin = atob(msg.a), n = bin.length;
+      if (!n) return;
+      const buf = c.createBuffer(1, n, 8000), d = buf.getChannelData(0);
+      for (let i = 0; i < n; i++) d[i] = Scorer.MU[bin.charCodeAt(i)];
+      const st = this.players[msg.pid] || (this.players[msg.pid] = { next: 0, last: 0 });
+      const now = c.currentTime;
+      if (st.next < now + 0.05 || st.next > now + 1.5) st.next = now + 0.3; // jitter buffer
+      const src = c.createBufferSource(), g = c.createGain();
+      src.buffer = buf; g.gain.value = 1.8; src.connect(g).connect(c.destination);
+      src.start(st.next); st.next += buf.duration; st.last = Date.now();
+      const p = playerById(msg.pid);
+      let rms = 0; for (let i = 0; i < n; i += 4) rms += d[i] * d[i]; rms = Math.sqrt(rms / (n / 4));
+      if (msg.ptt) speakBubble(p, rms);
+      else if (currentOnStage === msg.pid) {
+        $('#screenTag').textContent = '🔴 LIVE: ' + (p ? p.name : ''); $('#screenTag').classList.add('on');
+        $('#watchSub').textContent = '🔴 LIVE — abhi bol raha hai, suno! 👂';
+        talking(true); setTimeout(() => setMouth(rms * 7), Math.max(0, (st.next - buf.duration - now) * 1000));
+        clearTimeout(this.liveOff); this.liveOff = setTimeout(() => { talking(false); $('#screenTag').classList.remove('on'); }, 900);
+      }
+    }
+  };
+  function speakBubble(p, rms) {
+    const b = $('#talkBubble');
+    if (!p) return;
+    b.textContent = '🗣 ' + p.name + ' bol raha hai…';
+    b.style.setProperty('--pc', COLORS[p.cidx][0]);
+    b.classList.add('on'); b.style.transform = `translateX(-50%) scale(${1 + Math.min(.15, rms)})`;
+    clearTimeout(speakBubble.t); speakBubble.t = setTimeout(() => b.classList.remove('on'), 700);
+  }
+  // push-to-talk voice chat in party modes
+  function setupPtt() {
+    const btn = $('#pttBtn');
+    let holding = false;
+    const down = async e => {
+      e.preventDefault();
+      if (holding || !Live.isParty() || Mic.busy || G.recording) return;
+      if (!(await ensureMic())) return;
+      holding = true; btn.classList.add('on'); SFX.blip(); Music.duck(true);
+      if (!(await Mic.start())) { holding = false; btn.classList.remove('on'); toast(micErrorText(Mic.error()), 5000); return; }
+      Live.begin(true);
+    };
+    const up = () => {
+      if (!holding) return;
+      holding = false; btn.classList.remove('on');
+      Live.end(); Mic.stop(); SFX.blip(); Music.duck(false);
+    };
+    btn.addEventListener('pointerdown', down);
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => btn.addEventListener(t, up));
+    G.stopPtt = up;
+  }
+  function pttVisible() { $('#pttBtn').classList.toggle('hidden', !(G.mode === 'host' || (G.mode === 'client' && G.myId))); }
 
   // Player's own turn on THIS device. Resolves {wav, score, parts, silent}.
   function recordTurn(p, m, handoff) {
     return new Promise(resolve => {
       bringOn(p);
+      if (G.stopPtt) G.stopPtt();
+      Music.stop(); Crowd.stop();
       $('#pTurn').style.setProperty('--pc', COLORS[p.cidx][0]);
       $('#turnKicker').textContent = handoff ? '📱 PHONE IS PLAYER KO DO' : 'AAPKI BAARI';
       $('#turnWho').textContent = p.name;
       $('#turnMeme').textContent = '“' + m.title + '”';
       $('#turnControls').classList.remove('hidden');
-      $('#recBox').classList.add('hidden'); $('#judging').classList.add('hidden');
+      $('#recBox').classList.add('hidden'); $('#judging').classList.add('hidden'); $('#retryBox').classList.add('hidden');
       $('#readyBtn').disabled = false;
       show('pTurn');
+      SFX.turn();
+      if (native) App.vibrate(120);
       screenPoster(m);
+      let tries = 0;
       $('#replayMeme').onclick = async () => {
         $('#replayMeme').disabled = $('#readyBtn').disabled = true;
         await playMeme(m, 'DOBARA SUNO');
         $('#replayMeme').disabled = $('#readyBtn').disabled = false;
       };
+      const finish = r => { G.recording = false; resolve(r); };
+      $('#skipBtn').onclick = () => finish({ wav: '', score: 0, parts: { voice: 0, tone: 0, rhythm: 0, timing: 0 }, silent: true });
+      $('#retryBtn').onclick = () => { $('#retryBox').classList.add('hidden'); $('#readyBtn').onclick(); };
       $('#readyBtn').onclick = async () => {
         unlockAudio();
         if (!(await ensureMic())) return;
+        tries++;
+        G.recording = true;
         $('#turnControls').classList.add('hidden'); $('#recBox').classList.remove('hidden');
-        $('#recUi').classList.add('hidden'); $('#countdown').classList.remove('hidden');
+        $('#recUi').classList.add('hidden'); $('#countdown').classList.remove('hidden'); $('#micWarn').classList.add('hidden');
         for (const n of ['3', '2', '1']) {
           const c = $('#countdown'); c.textContent = n; c.style.animation = 'none'; void c.offsetWidth; c.style.animation = '';
           SFX.beep(); await sleep(800);
         }
         SFX.go();
-        await sleep(250);
+        await sleep(350);                       // let the "go" sound end before the mic opens
         const ok = await Mic.start();
         if (!ok) {
-          toast('🎤 Mic start nahi hua. Permission check karo.', 4000);
+          G.recording = false;
+          toast(micErrorText(Mic.error()), 6000);
           $('#turnControls').classList.remove('hidden'); $('#recBox').classList.add('hidden');
           return;
         }
+        Live.begin(false);
+        if (native) App.vibrate(60);
         $('#countdown').classList.add('hidden'); $('#recUi').classList.remove('hidden');
         talking(true);
         const maxMs = Math.min(10, m.dur + 1.8) * 1000, t0 = Date.now();
         let stopped = false;
-        const stop = () => { stopped = true; };
-        $('#stopBtn').onclick = () => { if (Date.now() - t0 > 700) stop(); };
+        $('#stopBtn').onclick = () => { if (Date.now() - t0 > 700) stopped = true; };
         while (!stopped && Date.now() - t0 < maxMs) {
           const lv = Mic.level();
           setMouth(Math.min(1, lv * 2.2));
-          $('#levelBar').style.width = Math.min(100, lv * 220) + '%';
+          $('#levelBar').style.width = Math.min(100, Math.max(2, lv * 220)) + '%';
           $('#recProg').style.width = ((Date.now() - t0) / maxMs * 100) + '%';
+          if (Date.now() - t0 > 2000 && Mic.peak() < 0.002) $('#micWarn').classList.remove('hidden');
           await sleep(50);
         }
+        Live.end();
         const wav = Mic.stop();
         talking(false);
         $('#recBox').classList.add('hidden'); $('#judging').classList.remove('hidden');
-        let res = { score: 0, parts: { voice: 0, tone: 0, rhythm: 0, timing: 0 }, silent: true };
-        try { if (wav) res = await Scorer.scoreClip(memeUrl(m), b64ToAb(wav)); } catch (e) { console.error(e); }
-        resolve({ wav, score: res.score, parts: res.parts, silent: !!res.silent });
+        $('#judging').textContent = '🧑‍⚖️ Judges soch rahe hain…';
+        let res = null, err = '';
+        try { if (wav) res = await Scorer.scoreClip(memeAudioUrl(m), b64ToAb(wav)); else err = Mic.error() || 'empty'; }
+        catch (e) { console.error(e); err = e.message || String(e); }
+        $('#judging').classList.add('hidden');
+        if (!res || res.silent) {
+          // nothing usable recorded: explain and let them try again instead of silently giving 0
+          const why = err ? micErrorText(err)
+            : res.peak < 0.002 ? '🎤 Mic se bilkul awaaz nahi aayi. Phone ka neeche wala mic dhakna mat, aur zor se bolo!'
+              : '🤫 Awaaz bahut dheemi thi. Phone muh ke paas rakh ke zor se bolo!';
+          $('#retryText').textContent = why;
+          $('#retryBtn').textContent = tries >= 3 ? '🔁 Ek aur baar' : '🔁 Phir se bolo';
+          $('#retryBox').classList.remove('hidden');
+          G.recording = false;
+          SFX.oops();
+          return;
+        }
+        finish({ wav, score: res.score, parts: res.parts, silent: false });
       };
     });
   }
@@ -384,7 +647,7 @@
   // Plays a recording on stage + reveals the score. Same on every device.
   async function performShow(msg) {
     const p = playerById(msg.pid) || { name: '?', cidx: 0, id: msg.pid };
-    hidePanels();
+    hidePanels(); Music.stop(); Crowd.start();
     await bringOn(p);
     renderHud(p.id);
     if (msg.wav) {
@@ -424,7 +687,7 @@
     show('pScore');
     SFX.drumroll(1.3);
     const t0 = Date.now();
-    while (Date.now() - t0 < 1300) { big.innerHTML = (Math.random() * 100 | 0) + '<small>%</small>'; await sleep(60); }
+    while (Date.now() - t0 < 1300) { big.innerHTML = (Math.random() * 100 | 0) + '<small>%</small>'; SFX.tick(); await sleep(70); }
     big.innerHTML = msg.score + '<small>%</small>';
     $$('#parts b').forEach(b => b.style.width = b.dataset.w + '%');
     let verdict, good = msg.pts > 0;
@@ -435,18 +698,88 @@
     else if (msg.score >= PASS) verdict = '😅 Bas pass ho gaye!';
     else verdict = '🍅 Nakal FAIL!';
     $('#verdict').textContent = verdict;
+    const rec = Stats.addPerformance(p.name, G.curMeme ? G.curMeme.title : '', msg.score, msg.silent);
+    if (rec) { $('#pointsLine').dataset.rec = rec; }
     if (good) {
       $('#pointsLine').textContent = `+${msg.pts} points 🎉`; $('#pointsLine').className = 'good';
       crowd('cheer'); SFX.applause(msg.score >= 70 ? 3 : 2, msg.score >= 70 ? .6 : .35);
       floatEmojis(msg.score >= 70 ? ['👏', '😂', '🔥', '💯', '🤣', '⭐'] : ['👏', '🙂', '👍'], msg.score >= 70 ? 18 : 8);
-      if (msg.score >= 85) { confetti(); SFX.ding(); }
+      if (msg.score >= 70) SFX.laugh(msg.score >= 85 ? 2.4 : 1.6);
+      if (msg.score >= 85) { confetti(); SFX.airhorn(); }
+      if (rec === 'top1') { setTimeout(() => { toast('🏆 NAYA RECORD! Ab tak ki sabse best nakal!', 3500); SFX.fanfare(); }, 900); }
     } else {
       big.classList.add('fail');
       $('#pointsLine').textContent = `0 points (${PASS}% chahiye tha)`; $('#pointsLine').className = 'bad';
-      crowd('boo'); SFX.boo(); tomatoes(); floatEmojis(['😴', '🙄', '👎', '🤦'], 6);
+      crowd('boo'); SFX.trombone(); setTimeout(() => SFX.boo(), 600); tomatoes(); floatEmojis(['😴', '🙄', '👎', '🤦'], 6);
     }
     await sleep(3400);
     crowd('calm');
+  }
+
+  // ------------------------------------------------------------------ leaderboard (saved on this phone)
+  const Stats = {
+    load() {
+      try { return Object.assign({ players: {}, top: [] }, JSON.parse(localStorage.getItem('mnStats') || '{}')); }
+      catch (e) { return { players: {}, top: [] }; }
+    },
+    save(s) { localStorage.setItem('mnStats', JSON.stringify(s)); },
+    key: n => String(n).trim().toLowerCase(),
+    entry(s, name) {
+      const k = this.key(name);
+      return s.players[k] || (s.players[k] = { name, games: 0, wins: 0, points: 0, bestGame: 0, nakals: 0, bestNakal: 0, sum: 0 });
+    },
+    // returns 'top1' for a new all-time best, 'top' if it entered the top list, '' otherwise
+    addPerformance(name, meme, score, silent) {
+      const s = this.load(), e = this.entry(s, name);
+      e.name = name; e.nakals++; e.sum += score; if (score > e.bestNakal) e.bestNakal = score;
+      let rec = '';
+      if (!silent && score > 0) {
+        const prevBest = s.top.length ? s.top[0].score : -1;
+        const item = { name, meme, score, at: Date.now() };
+        s.top.push(item);
+        s.top.sort((a, b) => b.score - a.score || a.at - b.at);
+        s.top = s.top.slice(0, 25);
+        if (s.top.includes(item)) rec = (prevBest >= 0 && score > prevBest) ? 'top1' : 'top';
+      }
+      this.save(s);
+      return rec;
+    },
+    addGame(players) {
+      const s = this.load(), sorted = players.slice().sort((a, b) => b.score - a.score);
+      sorted.forEach((p, i) => {
+        const e = this.entry(s, p.name);
+        e.name = p.name; e.games++; e.points += p.score; if (p.score > e.bestGame) e.bestGame = p.score;
+        if (i === 0 && players.length > 1 && p.score > 0 && p.score > sorted[1].score) e.wins++;
+      });
+      s.games = (s.games || 0) + 1;
+      this.save(s);
+    },
+    reset() { localStorage.setItem('mnStats', '{}'); }
+  };
+  window.Stats = Stats;
+  function renderLeader(tab) {
+    const s = Stats.load();
+    $$('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === tab));
+    const medal = i => ['🥇', '🥈', '🥉'][i] || '#' + (i + 1);
+    let html = '';
+    if (tab === 'champs') {
+      const list = Object.values(s.players).filter(p => p.games > 0 || p.nakals > 0)
+        .sort((a, b) => b.wins - a.wins || b.points - a.points).slice(0, 20);
+      html = list.length ? `<div class="lrow head"><span></span><span class="ln">Naam</span><span>🏆 Jeet</span><span>Points</span><span>Best</span></div>` +
+        list.map((p, i) => `<div class="lrow"><span>${medal(i)}</span><span class="ln">${esc(p.name)}<small>${p.games} show • avg ${p.nakals ? Math.round(p.sum / p.nakals) : 0}%</small></span><span>${p.wins}</span><span>${p.points}</span><span>${p.bestNakal}%</span></div>`).join('')
+        : '<div class="empty">Abhi koi record nahi. Ek game khelo! 🎤</div>';
+    } else {
+      html = s.top.length ? s.top.slice(0, 20).map((t, i) =>
+        `<div class="lrow top"><span>${medal(i)}</span><span class="ln">${esc(t.name)}<small>“${esc(t.meme)}”</small></span><span class="sc">${t.score}%</span></div>`).join('')
+        : '<div class="empty">Abhi koi nakal record nahi hui. 🎤</div>';
+    }
+    $('#leaderBody').innerHTML = html;
+    $('#leaderSub').textContent = `Is phone pe ab tak ${s.games || 0} show khele gaye`;
+  }
+  function openLeader(back) {
+    G.leaderBack = back || 'pHome';
+    renderLeader('champs');
+    show('pLeader');
   }
 
   // ------------------------------------------------------------------ message handling (all devices)
@@ -458,15 +791,16 @@
       case 'meme': {
         const m = memeById(msg.memeId);
         G.curMeme = m;
-        Scorer.memeFeatures(memeUrl(m)).catch(() => {});
+        Scorer.memeFeatures(memeAudioUrl(m)).catch(() => {});
         $('#roundPill').textContent = `ROUND ${msg.round}/${msg.rounds}`;
         $('#titleKicker').textContent = `ROUND ${msg.round}`;
         $('#titleMeme').textContent = '“' + m.title + '”';
         $('#titleSub').textContent = 'Dhyan se suno! 👂 Phir isi ki nakal karni hai';
-        show('pTitle'); SFX.ding();
+        show('pTitle'); Music.stop(); Crowd.start(); SFX.fanfare();
         currentOnStage = null; perf.classList.add('away');
         await sleep(1700);
         $('#pTitle').classList.remove('show');
+        Crowd.stop();
         await playMeme(m);
         await sleep(400);
         return;
@@ -485,6 +819,7 @@
           await bringOn(p);
           $('#pWatch').style.setProperty('--pc', COLORS[p.cidx][0]);
           $('#watchWho').textContent = p.name;
+          $('#watchSub').textContent = 'nakal ki taiyaari kar raha hai… 🎤';
           show('pWatch');
         }
         return;
@@ -510,6 +845,7 @@
       case 'final': {
         G.running = false;
         G.players.forEach(p => { const q = msg.players.find(x => x.id === p.id); if (q) p.score = q.score; });
+        Stats.addGame(G.players);
         const s = G.players.slice().sort((a, b) => b.score - a.score);
         const order = s.length >= 3 ? [s[1], s[0], s[2]] : s.length === 2 ? [s[1], s[0]] : [s[0]];
         const faces = ['🥇', '🥈', '🥉'];
@@ -521,14 +857,15 @@
         $('#againBtn').classList.toggle('hidden', G.mode === 'client');
         show('pFinal');
         await bringOn(s[0]);
-        crowd('cheer'); confetti(); SFX.applause(3.5, .6); SFX.ding(); floatEmojis(['🏆', '👑', '🎉', '👏'], 20);
+        crowd('cheer'); confetti(); SFX.applause(3.5, .6); SFX.victory(); floatEmojis(['🏆', '👑', '🎉', '👏'], 20);
+        Crowd.stop();
         setTimeout(() => crowd('calm'), 4000);
         return;
       }
       case 'lobby':
         G.players = msg.players; renderLobby(); return;
       case 'welcome':
-        G.myId = msg.id; return;
+        G.myId = msg.id; pttVisible(); return;
       case 'full':
         toast('Party full hai (max 4) 😕'); goHome(); return;
       case 'busy':
@@ -587,6 +924,11 @@
   // ------------------------------------------------------------------ network glue
   window.NetIn = function (from, raw) {
     let msg; try { msg = JSON.parse(raw); } catch (e) { return; }
+    if (msg.t === 'live') {                       // real-time voice: never queued
+      if (G.mode === 'host') { if (msg.pid !== from) return; NET.broadcast(raw); }
+      Live.play(msg);
+      return;
+    }
     if (G.mode === 'host') {
       if (msg.t === 'hello') {
         if (G.running) { NET.sendTo(from, JSON.stringify({ t: 'busy' })); setTimeout(() => NET.kick(from), 500); return; }
@@ -617,6 +959,7 @@
       NET.send(JSON.stringify({ t: 'hello', name: G.myName }));
       $('#joinStatus').textContent = '';
       show('pWait'); $('#waitText').textContent = 'Connected! Host ke show shuru karne ka intezaar… ⏳';
+      setTimeout(pttVisible, 1500);
     } else if (type === 'disconnected' && G.mode === 'client') {
       toast('Host se connection toot gaya 📴', 4000); goHome();
     } else if (type === 'error' && G.mode === 'client') {
@@ -666,6 +1009,7 @@
     NET = window.Net || null;
     clearInterval(G.scanTimer);
     hud(false); screenIdle(); talking(false); crowd('calm'); currentOnStage = '__'; bringOn(null);
+    Crowd.stop(); if (G.stopPtt) G.stopPtt(); pttVisible();
     show('pHome');
   }
   function setupLocal(solo) {
@@ -706,7 +1050,7 @@
     $('#pHost h2').textContent = '📡 Party Host';
     $('#hostInfo').innerHTML = `Dosto ko bolo same Wi-Fi/hotspot pe <b>Party Join</b> dabayein.<br>Ya IP daalein: <b>${esc(ip)}</b>`;
     renderLobby();
-    show('pHost');
+    show('pHost'); pttVisible();
   }
   function startJoin() {
     if (!hasNet) { toast('Party mode sirf app mein chalega'); return; }
@@ -754,7 +1098,7 @@
       (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Code copy ho gaya ✅'), () => toast('Code: ' + code));
     };
     renderLobby();
-    show('pHost');
+    show('pHost'); pttVisible();
   }
   function onlineJoin() {
     const code = $('#onCode').value.trim().toUpperCase();
@@ -780,9 +1124,14 @@
   // ------------------------------------------------------------------ wiring
   document.addEventListener('click', e => {
     unlockAudio();
+    if (e.target.closest('.btn,.tab')) SFX.click();
+    const tab = e.target.closest('.tab');
+    if (tab) renderLeader(tab.dataset.tab);
     const go = e.target.closest('[data-go]');
     if (go) {
       const v = go.dataset.go;
+      if (v === 'leader') openLeader($$('.panel.show').map(p => p.id)[0]);
+      else if (v === 'leaderBack') show(G.leaderBack || 'pHome');
       if (v === 'home') show('pHome');
       else if (v === 'how') show('pHow');
       else if (v === 'solo') setupLocal(true);
@@ -810,6 +1159,14 @@
   });
   $('#joinManual').onclick = () => doJoin($('#joinIp').value.trim());
   $('#onCreate').onclick = onlineCreate;
+  $('#muteBtn').onclick = e => {
+    e.stopPropagation(); unlockAudio();
+    G.sound = (G.sound + 2) % 3; localStorage.setItem('mnSound', G.sound); OUT(); applySound();
+    toast(['🔇 Game sounds band (awaaz phir bhi aayegi)', '🔊 Sirf effects', '🔊🎵 Effects + Music'][G.sound], 1500);
+  };
+  $('#resetStats').onclick = async () => {
+    if (await confirmBox('Leaderboard ke saare record mita dein?')) { Stats.reset(); renderLeader('champs'); }
+  };
   $('#onJoin').onclick = onlineJoin;
   $('#againBtn').onclick = () => {
     if (G.mode === 'host') {
@@ -823,13 +1180,16 @@
   // ------------------------------------------------------------------ boot
   async function boot() {
     buildAudience();
+    setupPtt(); pttVisible();
+    $('#muteBtn').textContent = ['🔇', '🔊', '🔊🎵'][G.sound];
+    window.onAppResume = () => { if (Mic.busy && !G.recording) { Live.end(); Mic.stop(); } };
     dressPerformer(null);
     setRounds(0);
     try { G.memes = await (await fetch('memes/memes.json')).json(); } catch (e) { toast('Memes load nahi hue'); }
     G.deck = shuffle(G.memes);
     if (!hasNet) $$('[data-go=host],[data-go=join]').forEach(b => b.title = 'Sirf app mein');
     // warm up the scorer with a couple of memes in the background
-    setTimeout(() => { G.deck.slice(-2).forEach(m => Scorer.memeFeatures(memeUrl(m)).catch(() => {})); }, 1500);
+    setTimeout(() => { G.deck.slice(-2).forEach(m => Scorer.memeFeatures(memeAudioUrl(m)).catch(() => {})); }, 1500);
   }
   boot();
 })();

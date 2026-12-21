@@ -149,12 +149,45 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void openSettings() {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    try {
+                        android.content.Intent i = new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.fromParts("package", getPackageName(), null));
+                        startActivity(i);
+                    } catch (Exception ignored) {}
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void vibrate(int ms) {
+            try {
+                android.os.Vibrator v = (android.os.Vibrator) getSystemService(VIBRATOR_SERVICE);
+                if (v != null) v.vibrate(ms);
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
         public void exit() { runOnUiThread(new Runnable() { public void run() { finish(); } }); }
     }
 
     @Override
     public void onBackPressed() {
         js("onBackButton");
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        js("onAppResume", hasMic() ? "1" : "0");
+    }
+
+    @Override
+    protected void onPause() {
+        recorder.cancel();
+        super.onPause();
     }
 
     @Override

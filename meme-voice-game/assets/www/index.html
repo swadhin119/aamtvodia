@@ -109,7 +109,10 @@
         <button class="btn green" data-go="join">🔗 Party Join karo</button>
       </div>
       <button class="btn big purple" data-go="online">🌍 Online Party (Internet)</button>
-      <button class="btn ghost small" data-go="how">❓ Kaise khelein</button>
+      <div class="row2">
+        <button class="btn gold small" data-go="leader">🏆 Leaderboard</button>
+        <button class="btn ghost small" data-go="how">❓ Kaise khelein</button>
+      </div>
     </section>
 
     <section id="pHow" class="panel">
@@ -121,6 +124,8 @@
         <li>Jitna % match, utne points! <b>40% se kam</b> = 0 points (audience tamatar maaregi 🍅).</li>
         <li>Multiplayer mein <b>sabki nakal sab sunte hain</b> — stage pe play hoti hai.</li>
         <li><b>Wi-Fi Party:</b> sab phones ek hi Wi-Fi / hotspot pe hon. Ek host kare, baaki join (max 4).</li>
+        <li><b>🎙 Voice chat:</b> party mein neeche wala 🎙 button daba ke rakho aur bolo — sab sunenge! Aapki baari mein aapki nakal bhi sabko <b>LIVE</b> sunai degi.</li>
+        <li><b>🏆 Leaderboard:</b> sabki jeet, points aur ab tak ki best nakal is phone pe save hoti hai.</li>
         <li><b>🌍 Online Party:</b> internet se kahin se bhi! Ek dost <b>Room banaye</b>, baaki uska <b>Room Code</b> daal ke join karein.</li>
       </ol>
       <button class="btn gold" data-go="home">👍 Samajh gaya</button>
@@ -211,10 +216,15 @@
           <div class="recdot">● REC</div>
           <div class="meter"><i id="levelBar"></i></div>
           <div class="progress"><i id="recProg"></i></div>
+          <div id="micWarn" class="warn hidden">⚠️ Mic se awaaz nahi aa rahi! Zor se bolo / mic mat dhako</div>
           <button class="btn red" id="stopBtn">✋ Ho gaya</button>
         </div>
       </div>
       <div id="judging" class="hidden">🧑‍⚖️ Judges soch rahe hain…</div>
+      <div id="retryBox" class="hidden">
+        <div id="retryText" class="warn"></div>
+        <div class="row2"><button class="btn ghost" id="skipBtn">➡️ Chhodo (0)</button><button class="btn red" id="retryBtn">🔁 Phir se bolo</button></div>
+      </div>
     </section>
 
     <section id="pWatch" class="panel slim bottom">
@@ -242,7 +252,17 @@
       <div id="podium"></div>
       <div id="finalList"></div>
       <button class="btn big gold" id="againBtn">🔁 Phir se khelo</button>
+      <button class="btn blue small" data-go="leader">🏆 All-time Leaderboard</button>
       <button class="btn ghost small" data-go="leave">🏠 Home</button>
+    </section>
+
+    <section id="pLeader" class="panel">
+      <h2>🏆 Leaderboard</h2>
+      <div class="tabs"><button class="tab on" data-tab="champs">👑 Champions</button><button class="tab" data-tab="top">🔥 Best Nakal</button></div>
+      <div id="leaderBody"></div>
+      <div class="sub" id="leaderSub"></div>
+      <button class="btn gold" data-go="leaderBack">👍 Theek hai</button>
+      <button class="btn ghost small" id="resetStats">🗑 Record saaf karo</button>
     </section>
 
     <section id="pAlert" class="panel slim">
@@ -252,6 +272,9 @@
   </div>
 
   <div id="toast"></div>
+  <button id="muteBtn" aria-label="Sound">🔊🎵</button>
+  <button id="pttBtn" class="hidden" aria-label="Bolo">🎙<span>Daba ke bolo</span></button>
+  <div id="talkBubble"></div>
 </div>
 <script src="scorer.js"></script>
 <script src="online.js"></script>

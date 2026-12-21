@@ -13,7 +13,44 @@
     return _ctx;
   }
 
+  // Parses a WAV file directly (PCM16, PCM8, float32, mu-law) -> mono Float32 at 16 kHz.
+  // Avoids the platform audio decoder, which is unreliable inside some Android WebViews.
+  function mulaw(b) { b = ~b & 0xff; const s = b & 0x80, e = (b >> 4) & 7, m = b & 0x0f; let x = ((m << 3) + 132) << e; x -= 132; return (s ? -x : x) / 32768; }
+  const MU = new Float32Array(256).map((_, i) => mulaw(i));
+  function parseWav(ab) {
+    const v = new DataView(ab);
+    if (ab.byteLength < 44 || v.getUint32(0, false) !== 0x52494646 || v.getUint32(8, false) !== 0x57415645) return null;
+    let off = 12, fmt = null, data = null;
+    while (off + 8 <= ab.byteLength) {
+      const id = v.getUint32(off, false), size = v.getUint32(off + 4, true), body = off + 8;
+      if (id === 0x666d7420) fmt = { code: v.getUint16(body, true), ch: v.getUint16(body + 2, true), rate: v.getUint32(body + 4, true), bits: v.getUint16(body + 14, true) };
+      else if (id === 0x64617461) { data = { off: body, len: Math.min(size, ab.byteLength - body) }; break; }
+      off = body + size + (size & 1);
+    }
+    if (!fmt || !data) return null;
+    const bps = fmt.bits / 8, frames = Math.floor(data.len / (bps * fmt.ch)), out = new Float32Array(frames);
+    for (let i = 0; i < frames; i++) {
+      let s = 0;
+      for (let c = 0; c < fmt.ch; c++) {
+        const o = data.off + (i * fmt.ch + c) * bps;
+        if (fmt.code === 7) s += MU[v.getUint8(o)];
+        else if (fmt.code === 3) s += v.getFloat32(o, true);
+        else if (fmt.bits === 16) s += v.getInt16(o, true) / 32768;
+        else if (fmt.bits === 8) s += (v.getUint8(o) - 128) / 128;
+        else if (fmt.bits === 24) s += ((v.getUint8(o) | (v.getUint8(o + 1) << 8) | (v.getInt8(o + 2) << 16)) / 8388608);
+        else if (fmt.bits === 32) s += v.getInt32(o, true) / 2147483648;
+      }
+      out[i] = s / fmt.ch;
+    }
+    if (fmt.rate === SR) return out;
+    const n = Math.floor(frames * SR / fmt.rate), res = new Float32Array(n), step = fmt.rate / SR;
+    for (let i = 0; i < n; i++) { const t = i * step, a = Math.floor(t), b = Math.min(frames - 1, a + 1); res[i] = out[a] + (out[b] - out[a]) * (t - a); }
+    return res;
+  }
+
   async function decodeTo16k(arrayBuffer) {
+    const direct = parseWav(arrayBuffer);
+    if (direct) return direct;
     const buf = await new Promise((res, rej) => {
       const p = ctx().decodeAudioData(arrayBuffer.slice(0), res, rej);
       if (p && p.then) p.then(res, rej);
@@ -301,17 +338,36 @@
   }
 
   const memeCache = {};
+  // url may be the meme's .wav; falls back to decoding the .mp4 if the wav is missing
   async function memeFeatures(url) {
     if (!memeCache[url]) {
-      memeCache[url] = fetch(url).then(r => r.arrayBuffer()).then(decodeTo16k).then(prepare);
+      memeCache[url] = (async () => {
+        let ab;
+        try { const r = await fetch(url); if (!r.ok) throw new Error('http ' + r.status); ab = await r.arrayBuffer(); }
+        catch (e) { ab = await (await fetch(url.replace(/\.wav$/, '.mp4'))).arrayBuffer(); }
+        return prepare(await decodeTo16k(ab));
+      })();
+      memeCache[url].catch(() => { delete memeCache[url]; }); // never cache a failure
     }
     return memeCache[url];
   }
 
   async function scoreClip(memeUrl, recArrayBuffer) {
-    const [O, rec] = await Promise.all([memeFeatures(memeUrl), decodeTo16k(recArrayBuffer)]);
-    return compare(O, prepare(rec, WARPS));
+    const rec = await decodeTo16k(recArrayBuffer);
+    let peak = 0; for (let i = 0; i < rec.length; i++) { const a = Math.abs(rec[i]); if (a > peak) peak = a; }
+    let O = null;
+    try { O = await memeFeatures(memeUrl); } catch (e) { console.error('meme audio', e); }
+    let res;
+    if (peak < 0.004) res = { score: 0, silent: true, parts: { voice: 0, tone: 0, rhythm: 0, timing: 0 } };
+    else {
+      // quiet phone mics: boost so the loudest part is near full scale
+      const g = Math.min(40, 0.8 / peak);
+      if (g > 1.05) for (let i = 0; i < rec.length; i++) rec[i] *= g;
+      res = compare(O, prepare(rec, WARPS));
+    }
+    res.peak = peak; res.secs = rec.length / SR; res.memeOk = !!O;
+    return res;
   }
 
-  global.Scorer = { scoreClip, memeFeatures, decodeTo16k, prepare, compare, ctx };
+  global.Scorer = { scoreClip, memeFeatures, decodeTo16k, parseWav, prepare, compare, ctx, MU };
 })(window);

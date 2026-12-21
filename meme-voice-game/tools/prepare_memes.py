@@ -2,7 +2,7 @@
 """Converts the meme videos from the Drive folder into small game assets.
 
 usage: prepare_memes.py <folder-with-mp4s> <assets/www/memes>
-Writes NNN.mp4 (<=8 s, 360p, mono AAC), NNN.jpg (poster) and memes.json.
+Writes NNN.mp4 (<=8 s, 360p, mono AAC), NNN.wav (scorer audio), NNN.jpg (poster) and memes.json.
 """
 import json, os, re, subprocess, sys
 
@@ -70,6 +70,9 @@ for i, f in enumerate(sorted(x for x in os.listdir(SRC) if x.lower().endswith(".
                    check=True)
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", str(min(1.0, d / 2)), "-i", vout, "-frames:v", "1",
                     "-q:v", "6", jout], check=True)
+    # separate 16 kHz mu-law WAV for the scorer (parsed in JS, no platform decoder needed)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", vout, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_mulaw",
+                    os.path.join(DST, mid + ".wav")], check=True)
     memes.append({"id": mid, "title": title_of(f), "dur": round(dur(vout), 2)})
     print(mid, memes[-1]["title"], memes[-1]["dur"])
 

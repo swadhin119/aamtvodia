@@ -14,6 +14,15 @@ game scores how close the imitation is (dialogue, tone, rhythm, timing). Score b
   8084/8884/8081). Messages are AES-GCM encrypted with a key derived from the room code, and the topic is a hash
   of the code, so others on the public relay cannot find or read a room. Audio is sent as 8-bit mu-law WAV.
 
+## v1.1
+- Recording fix: meme audio ships as WAV and is parsed in JS (no reliance on the WebView's audio decoder),
+  failed/silent takes show the reason and a retry instead of silently scoring 0, quiet mics are auto-boosted,
+  native recorder falls back across mic sources when one returns silence.
+- Live voice: in party modes your imitation streams live to everyone while you speak, plus a hold-to-talk 🎙
+  voice-chat button.
+- All-time leaderboard (champions + best imitations), saved on the phone.
+- More sound: background music, fanfare, airhorn, laugh track, sad trombone, ticks, crowd; 🔊 toggle.
+
 ## Layout
 - `assets/www/online.js` – minimal MQTT-over-WebSocket client + encrypted room transport.
 - `src/` – native shell: WebView, mic recorder (16 kHz WAV), local TCP/UDP multiplayer bridge.
