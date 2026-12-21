@@ -1,0 +1,48 @@
+{
+  "name": "aamtv-odia-desktop",
+  "productName": "AAMTV Odia",
+  "version": "1.0.0",
+  "description": "AAMTV Odia Media Network — Windows desktop app",
+  "main": "main.js",
+  "author": "AAMTV Odia Media Network",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "prepare-site": "node scripts/prepare-site.js",
+    "start": "npm run prepare-site && electron .",
+    "dist:win": "npm run prepare-site && electron-builder --win nsis portable --x64",
+    "dist:win-portable": "npm run prepare-site && electron-builder --win portable --x64"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "dependencies": {
+    "@fortawesome/fontawesome-free": "6.5.1",
+    "aos": "2.3.1",
+    "bootstrap": "5.3.3",
+    "gsap": "3.12.5"
+  },
+  "build": {
+    "appId": "com.aamtv.odia.desktop",
+    "productName": "AAMTV Odia",
+    "copyright": "© AAMTV Odia Media Network",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "preload.js", "app/**/*"],
+    "win": {
+      "icon": "build/icon.png",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "AAMTV Odia",
+      "artifactName": "AAMTV-Odia-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "AAMTV-Odia-Portable-${version}.${ext}"
+    }
+  }
+}
