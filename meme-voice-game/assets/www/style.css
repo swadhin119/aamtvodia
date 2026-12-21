@@ -293,3 +293,17 @@ input:focus { border-color: #ffd84d; }
 .meter.big i { border-radius: 11px; }
 #mtResult.ok { color: #5dff8f; font-weight: 800; font-size: 14px; }
 #pMic .tab:disabled { opacity: .35; }
+
+/* ---- group call ---- */
+#callBtn { position: absolute; right: 12px; bottom: calc(34% + 86px); z-index: 70; width: 74px; height: 74px; border-radius: 50%;
+  border: 3px solid #fff; color: #fff; font-size: 28px; line-height: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 40% 35%, #8fc8ff, #1f5fd1); box-shadow: 0 6px 0 rgba(0,0,0,.4), 0 0 18px rgba(77,171,255,.6); }
+#callBtn span { font-size: 9px; font-weight: 900; margin-top: 2px; white-space: nowrap; }
+#callBtn.on { background: radial-gradient(circle at 40% 35%, #8fffb0, #14a54a); animation: callPulse 1.6s infinite; }
+#callBtn.paused { background: radial-gradient(circle at 40% 35%, #ffe08f, #b88a0f); animation: none; }
+@keyframes callPulse { 0% { box-shadow: 0 0 0 0 rgba(93,255,143,.6) } 100% { box-shadow: 0 0 0 18px rgba(93,255,143,0) } }
+#callMute { position: absolute; right: 22px; bottom: 34%; z-index: 70; width: 54px; height: 54px; border-radius: 50%; border: 2px solid #fff;
+  background: rgba(0,0,0,.7); color: #fff; font-size: 24px; }
+.chip.incall::before, .pl.incall::after { content: "📞"; font-size: 11px; }
+.pl.incall::after { margin-left: 6px; }
+.chip.speaking, .pl.speaking { box-shadow: 0 0 0 3px #5dff8f, 0 0 16px #5dff8f; }

@@ -14,6 +14,13 @@ game scores how close the imitation is (dialogue, tone, rhythm, timing). Score b
   8084/8884/8081). Messages are AES-GCM encrypted with a key derived from the room code, and the topic is a hash
   of the code, so others on the public relay cannot find or read a room. Audio is sent as 8-bit mu-law WAV.
 
+## v1.3
+- 📞 Group voice call for all players (Wi-Fi party or online): open mic with voice-activity gating,
+  IMA ADPCM 8 kHz (~32 kbit/s per speaker), echo handling (browser AEC on the WebView mic, Android
+  AcousticEchoCanceler on VOICE_COMMUNICATION natively, stricter gate while others are heard, outgoing
+  audio held while meme/imitation audio plays). The call pauses during your recording turn and resumes after.
+  Speaking players are highlighted; 📞 marks who is in the call; separate mic-mute button.
+
 ## v1.2
 - Two recording engines: native AudioRecord (now tries 5 sources x 5 sample rates, resampled to 16 kHz,
   reports Android's "silenced" state) and the WebView's getUserMedia (granted via onPermissionRequest).

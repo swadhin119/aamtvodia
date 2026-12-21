@@ -74,8 +74,41 @@ public class Recorder {
     }
     int searchIdx;
 
+    boolean callMode;
+    android.media.audiofx.AcousticEchoCanceler aec;
+    android.media.audiofx.NoiseSuppressor ns;
+    android.media.audiofx.AutomaticGainControl agc;
+
+    /** Voice-call capture: VOICE_COMMUNICATION source with echo cancel / noise suppression. */
+    @JavascriptInterface
+    public boolean startCall() {
+        callMode = true;
+        return begin();
+    }
+
     @JavascriptInterface
     public boolean start() {
+        callMode = false;
+        return begin();
+    }
+
+    void attachEffects(AudioRecord r) {
+        releaseEffects();
+        if (!callMode) return;
+        int id = r.getAudioSessionId();
+        try { if (android.media.audiofx.AcousticEchoCanceler.isAvailable()) { aec = android.media.audiofx.AcousticEchoCanceler.create(id); if (aec != null) aec.setEnabled(true); } } catch (Throwable ignored) {}
+        try { if (android.media.audiofx.NoiseSuppressor.isAvailable()) { ns = android.media.audiofx.NoiseSuppressor.create(id); if (ns != null) ns.setEnabled(true); } } catch (Throwable ignored) {}
+        try { if (android.media.audiofx.AutomaticGainControl.isAvailable()) { agc = android.media.audiofx.AutomaticGainControl.create(id); if (agc != null) agc.setEnabled(true); } } catch (Throwable ignored) {}
+    }
+
+    void releaseEffects() {
+        try { if (aec != null) aec.release(); } catch (Throwable ignored) {}
+        try { if (ns != null) ns.release(); } catch (Throwable ignored) {}
+        try { if (agc != null) agc.release(); } catch (Throwable ignored) {}
+        aec = null; ns = null; agc = null;
+    }
+
+    boolean begin() {
         if (running) stop();
         lastError = "";
         silenced = false;
@@ -83,13 +116,17 @@ public class Recorder {
         if (!act.hasMic()) { lastError = "no-permission"; return false; }
         AudioRecord rec = null;
         searchIdx = -1;
-        if (goodSource >= 0) rec = open(goodSource, goodRate);
+        if (callMode) {
+            // echo-cancelled source first; fall back to the normal search
+            for (int i = 0; rec == null && i < RATES.length; i++) rec = open(MediaRecorder.AudioSource.VOICE_COMMUNICATION, RATES[i]);
+        } else if (goodSource >= 0) rec = open(goodSource, goodRate);
         if (rec == null) rec = openFrom(0);
         if (rec == null) { if (lastError.isEmpty()) lastError = "mic-busy"; return false; }
         lastError = "";
         pcm = new ByteArrayOutputStream();
         drained = 0; peak = 0; level = 0;
         running = true;
+        attachEffects(rec);
         final AudioRecord first = rec;
         thread = new Thread(new Runnable() {
             public void run() {
@@ -122,6 +159,7 @@ public class Recorder {
                         AudioRecord next = openFrom(searchIdx + 1);
                         if (next == null) { lastError = silenced ? "silenced" : "silent-mic"; cur = null; break; }
                         cur = next; zeroRun = 0; resPos = 0;
+                        attachEffects(cur);
                         continue;
                     }
                     // resample to 16 kHz (linear) and append
@@ -139,7 +177,8 @@ public class Recorder {
                     byte[] out = tmp.toByteArray();
                     synchronized (Recorder.this) { pcm.write(out, 0, out.length); }
                 }
-                if (peak > 0) { goodSource = curSource; goodRate = curRate; }
+                if (peak > 0 && !callMode) { goodSource = curSource; goodRate = curRate; }
+                releaseEffects();
                 if (cur != null) { try { cur.stop(); } catch (Throwable ignored) {} cur.release(); }
                 running = false;
             }
@@ -173,6 +212,8 @@ public class Recorder {
             o.put("seconds", curRate > 0 ? Math.round(frames * 10.0 / curRate) / 10.0 : 0);
             o.put("silenced", silenced);
             o.put("error", lastError);
+            o.put("call", callMode);
+            o.put("aec", aec != null && aec.getEnabled());
             o.put("android", Build.VERSION.SDK_INT);
             o.put("device", Build.MANUFACTURER + " " + Build.MODEL);
             return o.toString();

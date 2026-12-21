@@ -201,7 +201,9 @@
       s.buffer = NOISE(); f.type = 'bandpass'; f.frequency.setValueAtTime(300, t); f.frequency.exponentialRampToValueAtTime(3000, t + .4);
       g.gain.setValueAtTime(.2, t); g.gain.exponentialRampToValueAtTime(.001, t + .45); s.connect(f).connect(g).connect(OUT()); s.start(t); s.stop(t + .5);
     },
-    record() { tone(988, .12, 'sine', .15); tone(1319, .2, 'sine', .15, .12); }
+    record() { tone(988, .12, 'sine', .15); tone(1319, .2, 'sine', .15, .12); },
+    callOn() { [660, 880, 1320].forEach((f, i) => tone(f, .14, 'sine', .14, i * .1)); },
+    callOff() { [1320, 880, 660].forEach((f, i) => tone(f, .14, 'sine', .12, i * .1)); }
   };
 
   // background music: a small procedural loop (menus, lobby, scoreboard)
@@ -354,7 +356,7 @@
   // HUD
   function renderHud(turnId) {
     $('#scoreBar').innerHTML = G.players.map(p =>
-      `<div class="chip ${p.id === turnId ? 'turn' : ''}" style="--pc:${COLORS[p.cidx][0]}">${esc(p.name)} <b>${p.score}</b></div>`).join('');
+      `<div class="chip ${p.id === turnId ? 'turn' : ''} ${Call.members[p.id] ? 'incall' : ''}" data-pid="${esc(p.id)}" style="--pc:${COLORS[p.cidx][0]}">${esc(p.name)} <b>${p.score}</b></div>`).join('');
   }
   function hud(on) { $('#hud').classList.toggle('hidden', !on); }
 
@@ -385,8 +387,9 @@
       $('#screenTag').textContent = '▶ ' + tag; $('#screenTag').classList.add('on');
       if (vid.dataset.id !== m.id) { vid.poster = 'memes/' + m.id + '.jpg'; vid.src = src; vid.dataset.id = m.id; }
       vid.currentTime = 0; vid.muted = false;
+      Live.hold = true;
       let done = false;
-      const fin = () => { if (done) return; done = true; vid.onended = null; $('#screenTag').classList.remove('on'); res(); };
+      const fin = () => { if (done) return; done = true; vid.onended = null; Live.hold = false; $('#screenTag').classList.remove('on'); res(); };
       vid.onended = fin;
       setTimeout(fin, (m.dur + 1.5) * 1000);
       const p = vid.play();
@@ -397,10 +400,12 @@
   // ------------------------------------------------------------------ recording
   const WebRec = {
     stream: null, node: null, src: null, chunks: [], level: 0, peak: 0, drainedIdx: 0, err: '',
-    async start() {
+    async start(call) {
       this.err = '';
       try {
-        this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+        this.stream = await navigator.mediaDevices.getUserMedia({ audio: call
+          ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+          : { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
       } catch (e) { this.err = e.name === 'NotAllowedError' ? 'no-permission' : 'mic-busy'; return false; }
       const c = AC(); this.chunks = []; this.rate = c.sampleRate; this.peak = 0; this.drainedIdx = 0;
       this.src = c.createMediaStreamSource(this.stream);
@@ -453,10 +458,10 @@
     get engine() { return native ? (localStorage.getItem('mnMicEngine') || 'native') : 'web'; },
     set engine(v) { localStorage.setItem('mnMicEngine', v); },
     other(e) { return e === 'native' ? 'web' : 'native'; },
-    async startWith(e) {
+    async startWith(e, call) {
       this.err = '';
       let ok = false;
-      try { ok = e === 'native' ? Rec.start() : await WebRec.start(); } catch (x) { this.err = String(x.message || x); }
+      try { ok = e === 'native' ? (call && Rec.startCall ? Rec.startCall() : Rec.start()) : await WebRec.start(call); } catch (x) { this.err = String(x.message || x); }
       if (!ok && !this.err) this.err = e === 'native' ? Rec.lastError() : WebRec.err;
       if (ok) { this.cur = e; this.busy = true; }
       return ok;
@@ -507,54 +512,116 @@
     return '🎤 Mic start nahi hua (' + (code || 'unknown') + ').';
   }
 
-  // ------------------------------------------------------------------ live voice (others hear you while you speak)
-  const Live = {
-    seq: 0, timer: null, players: {}, ptt: false,
-    // PCM16 16k base64 -> mu-law 8k base64
-    pack(b64) {
-      const u = b64ToAb(b64), v = new DataView(u), n = (u.byteLength >> 2), out = new Uint8Array(n);
-      for (let i = 0; i < n; i++) {
-        let x = (v.getInt16(4 * i, true) + v.getInt16(4 * i + 2, true)) >> 1, sign = 0;
-        if (x < 0) { sign = 0x80; x = -x; }
-        x = Math.min(32635, x) + 132;
-        let exp = 7; for (let m = 0x4000; (x & m) === 0 && exp > 0; m >>= 1) exp--;
-        out[i] = ~(sign | (exp << 4) | ((x >> (exp + 3)) & 0x0f)) & 0xff;
+  // ------------------------------------------------------------------ live voice + group call
+  // IMA ADPCM (4 bit/sample) at 8 kHz: 32 kbit/s, half of mu-law
+  const ADPCM = (() => {
+    const IDX = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
+    const STEP = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118,
+      130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282,
+      1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493,
+      10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767];
+    return {
+      // Int16Array -> Uint8Array: [pred lo, pred hi, index, nibbles...]
+      encode(x) {
+        const out = new Uint8Array(3 + Math.ceil(x.length / 2));
+        let pred = x.length ? x[0] : 0, idx = 0;
+        // start each packet with a step size that fits its loudness (packets are decoded independently)
+        let md = 0; for (let i = 1; i < Math.min(x.length, 80); i++) md += Math.abs(x[i] - x[i - 1]);
+        md /= Math.max(1, Math.min(x.length, 80) - 1);
+        while (idx < 88 && STEP[idx] < md / 2) idx++;
+        out[0] = pred & 255; out[1] = (pred >> 8) & 255; out[2] = idx;
+        for (let i = 0; i < x.length; i++) {
+          let step = STEP[idx], diff = x[i] - pred, code = 0;
+          if (diff < 0) { code = 8; diff = -diff; }
+          let dq = step >> 3;
+          if (diff >= step) { code |= 4; diff -= step; dq += step; }
+          if (diff >= step >> 1) { code |= 2; diff -= step >> 1; dq += step >> 1; }
+          if (diff >= step >> 2) { code |= 1; dq += step >> 2; }
+          pred += (code & 8) ? -dq : dq;
+          pred = pred > 32767 ? 32767 : pred < -32768 ? -32768 : pred;
+          idx += IDX[code]; idx = idx < 0 ? 0 : idx > 88 ? 88 : idx;
+          if (i & 1) out[3 + (i >> 1)] |= code << 4; else out[3 + (i >> 1)] = code;
+        }
+        return out;
+      },
+      // Uint8Array -> Float32Array
+      decode(u) {
+        let pred = (u[0] | (u[1] << 8)) << 16 >> 16, idx = Math.min(88, u[2]);
+        const n = (u.length - 3) * 2, out = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          const code = (u[3 + (i >> 1)] >> ((i & 1) * 4)) & 15, step = STEP[idx];
+          let dq = step >> 3;
+          if (code & 4) dq += step; if (code & 2) dq += step >> 1; if (code & 1) dq += step >> 2;
+          pred += (code & 8) ? -dq : dq;
+          pred = pred > 32767 ? 32767 : pred < -32768 ? -32768 : pred;
+          idx += IDX[code]; idx = idx < 0 ? 0 : idx > 88 ? 88 : idx;
+          out[i] = pred / 32768;
+        }
+        return out;
       }
-      return abToB64(out.buffer);
+    };
+  })();
+  window.ADPCM = ADPCM;
+
+  const Live = {
+    seq: 0, timer: null, players: {}, kind: '', hold: false, lastRemote: 0, hang: 0,
+    // PCM16 16k base64 -> {pcm8: Int16Array at 8 kHz, rms}
+    down(b64) {
+      const u = b64ToAb(b64), v = new DataView(u), n = (u.byteLength >> 2), out = new Int16Array(n);
+      let s = 0;
+      for (let i = 0; i < n; i++) { const x = (v.getInt16(4 * i, true) + v.getInt16(4 * i + 2, true)) >> 1; out[i] = x; s += x * x; }
+      return { pcm: out, rms: n ? Math.sqrt(s / n) / 32768 : 0 };
     },
     isParty() { return (G.mode === 'host' || G.mode === 'client') && NET; },
     myPid() { return G.mode === 'host' ? 'host' : G.myId; },
-    // stream my mic every 200 ms while recording / holding push-to-talk
-    begin(ptt) {
+    // kind: 'turn' (my imitation), 'ptt' (hold to talk) or 'call' (open mic group call)
+    begin(kind) {
       this.end();
       if (!this.isParty()) return;
-      this.ptt = ptt;
-      this.timer = setInterval(() => this.flush(), 200);
+      this.kind = kind === true ? 'ptt' : kind === false ? 'turn' : kind;
+      this.timer = setInterval(() => this.flush(), kind === 'call' ? 120 : 200);
     },
     flush() {
       const d = Mic.drain();
       if (!d || !this.isParty()) return;
-      const msg = JSON.stringify({ t: 'live', pid: this.myPid(), s: this.seq++, a: this.pack(d), ptt: this.ptt ? 1 : 0 });
+      const { pcm, rms } = this.down(d);
+      if (this.kind === 'call') {
+        Call.level = rms;
+        if (this.hold || Call.muted) return;                                   // game audio playing / muted
+        // voice activity gate; stricter while others' voices play from the speaker (echo)
+        const echo = Date.now() - this.lastRemote < 400;
+        const thr = echo ? 0.05 : 0.012;
+        if (rms > thr) this.hang = Date.now() + 500;
+        if (Date.now() > this.hang) return;
+      }
+      const msg = JSON.stringify({ t: 'live', pid: this.myPid(), s: this.seq++, c: 'a', a: abToB64(ADPCM.encode(pcm).buffer), k: this.kind });
       if (G.mode === 'host') NET.broadcast(msg); else NET.send(msg);
+      if (this.kind === 'call') Call.meSpeaking();
     },
-    end() { if (this.timer) { clearInterval(this.timer); this.timer = null; this.flush(); } },
-    // play someone else's live chunk
+    end() { if (this.timer) { clearInterval(this.timer); this.timer = null; if (this.kind !== 'call') this.flush(); } this.kind = ''; },
+    // play someone else's chunk
     play(msg) {
-      if (msg.pid === this.myPid() || Mic.busy) return;     // never play into my own mic
+      if (msg.pid === this.myPid() || G.recording) return;   // never play into my own recording
       const c = AC(); unlockAudio();
-      const bin = atob(msg.a), n = bin.length;
-      if (!n) return;
-      const buf = c.createBuffer(1, n, 8000), d = buf.getChannelData(0);
-      for (let i = 0; i < n; i++) d[i] = Scorer.MU[bin.charCodeAt(i)];
-      const st = this.players[msg.pid] || (this.players[msg.pid] = { next: 0, last: 0 });
+      const bytes = Uint8Array.from(atob(msg.a), ch => ch.charCodeAt(0));
+      if (bytes.length < 4) return;
+      let d;
+      if (msg.c === 'a') d = ADPCM.decode(bytes);
+      else { d = new Float32Array(bytes.length); for (let i = 0; i < bytes.length; i++) d[i] = Scorer.MU[bytes[i]]; }
+      const n = d.length, buf = c.createBuffer(1, n, 8000);
+      buf.getChannelData(0).set(d);
+      const st = this.players[msg.pid] || (this.players[msg.pid] = { next: 0, gain: null });
+      if (!st.gain) { st.gain = c.createGain(); st.gain.connect(c.destination); }
+      st.gain.gain.value = msg.k === 'call' ? Call.volume : 1.8;
       const now = c.currentTime;
-      if (st.next < now + 0.05 || st.next > now + 1.5) st.next = now + 0.3; // jitter buffer
-      const src = c.createBufferSource(), g = c.createGain();
-      src.buffer = buf; g.gain.value = 1.8; src.connect(g).connect(c.destination);
-      src.start(st.next); st.next += buf.duration; st.last = Date.now();
+      if (st.next < now + 0.04 || st.next > now + 1.2) st.next = now + 0.25; // jitter buffer
+      const src = c.createBufferSource();
+      src.buffer = buf; src.connect(st.gain);
+      src.start(st.next); st.next += buf.duration;
+      this.lastRemote = Date.now() + Math.max(0, (st.next - now) * 1000);
       const p = playerById(msg.pid);
       let rms = 0; for (let i = 0; i < n; i += 4) rms += d[i] * d[i]; rms = Math.sqrt(rms / (n / 4));
-      if (msg.ptt) speakBubble(p, rms);
+      if (msg.k === 'call' || msg.k === 'ptt' || msg.ptt) Call.speaking(msg.pid, rms);
       else if (currentOnStage === msg.pid) {
         $('#screenTag').textContent = '🔴 LIVE: ' + (p ? p.name : ''); $('#screenTag').classList.add('on');
         $('#watchSub').textContent = '🔴 LIVE — abhi bol raha hai, suno! 👂';
@@ -563,25 +630,121 @@
       }
     }
   };
-  function speakBubble(p, rms) {
-    const b = $('#talkBubble');
-    if (!p) return;
-    b.textContent = '🗣 ' + p.name + ' bol raha hai…';
-    b.style.setProperty('--pc', COLORS[p.cidx][0]);
-    b.classList.add('on'); b.style.transform = `translateX(-50%) scale(${1 + Math.min(.15, rms)})`;
-    clearTimeout(speakBubble.t); speakBubble.t = setTimeout(() => b.classList.remove('on'), 700);
-  }
+
+  // ---------------- group voice call (everyone in the party can talk)
+  const Call = {
+    on: false, paused: false, muted: false, level: 0, volume: 2.2, members: {}, talkers: {}, checkT: null,
+    send(o) { if (!Live.isParty()) return; const m = JSON.stringify(Object.assign({ t: 'callst', pid: Live.myPid() }, o)); if (G.mode === 'host') NET.broadcast(m); else NET.send(m); },
+    async openMic() {
+      // the WebView mic gets the browser's echo canceller (it knows what the page is playing);
+      // the native one uses the phone's VOICE_COMMUNICATION echo canceller
+      const pref = localStorage.getItem('mnCallEngine') || (native ? 'web' : 'web');
+      const order = native ? [pref, pref === 'web' ? 'native' : 'web'] : ['web'];
+      for (const e of order) {
+        if (await Mic.startWith(e, true)) { this.engine = e; return true; }
+      }
+      return false;
+    },
+    async start() {
+      if (this.on || !Live.isParty()) return;
+      unlockAudio();
+      if (!(await ensureMic())) return;
+      if (G.stopPtt) G.stopPtt();
+      if (!(await this.openMic())) { toast(micErrorText(Mic.error()), 5000); return; }
+      this.on = true; this.paused = false; this.muted = false;
+      this.members[Live.myPid()] = true;
+      Live.begin('call');
+      this.send({ on: 1 });
+      SFX.callOn();
+      toast('📞 Call ON — sab aapko sun sakte hain. 🎧 Earphone lagao to echo nahi hoga', 3500);
+      this.watchSilent();
+      this.render();
+    },
+    // if this engine gives nothing for 4 s, switch to the other one once
+    watchSilent() {
+      clearTimeout(this.checkT);
+      if (!native) return;
+      this.checkT = setTimeout(async () => {
+        if (!this.on || this.paused || G.recording) return;
+        if (Mic.peak() > 0.0005) { localStorage.setItem('mnCallEngine', this.engine); return; }
+        Live.end(); Mic.stop();
+        const other = this.engine === 'web' ? 'native' : 'web';
+        if (await Mic.startWith(other, true)) { this.engine = other; localStorage.setItem('mnCallEngine', other); toast('🔧 Call ke liye dusra mic tarika laga diya'); }
+        else if (!(await this.openMic())) { this.stop(); toast(micErrorText(Mic.error()), 5000); return; }
+        Live.begin('call');
+      }, 4000);
+    },
+    stop() {
+      if (!this.on) return;
+      clearTimeout(this.checkT);
+      Live.end(); if (Mic.busy && !G.recording) Mic.stop();
+      this.on = false; this.paused = false;
+      delete this.members[Live.myPid()];
+      this.send({ on: 0 });
+      SFX.callOff();
+      this.render();
+    },
+    toggle() { this.on ? this.stop() : this.start(); },
+    toggleMute() { this.muted = !this.muted; this.render(); toast(this.muted ? '🔇 Aapka mic mute' : '🎙 Mic on'); },
+    // my recording turn / mic test: release the mic, then take it back
+    pause() { if (!this.on || this.paused) return; this.paused = true; clearTimeout(this.checkT); Live.end(); if (Mic.busy) Mic.stop(); this.render(); },
+    async resume() {
+      if (!this.on || !this.paused) return;
+      this.paused = false;
+      if (await this.openMic()) { Live.begin('call'); this.watchSilent(); } else { this.on = false; this.send({ on: 0 }); }
+      this.render();
+    },
+    meSpeaking() { this.speaking(Live.myPid(), this.level); },
+    speaking(pid, rms) {
+      this.talkers[pid] = Date.now();
+      clearTimeout(this.talkT); this.talkT = setTimeout(() => this.renderTalk(), 650);
+      this.renderTalk();
+    },
+    renderTalk() {
+      const now = Date.now(), names = [];
+      for (const pid of Object.keys(this.talkers)) {
+        if (now - this.talkers[pid] > 600) { delete this.talkers[pid]; continue; }
+        const p = playerById(pid); if (p) names.push(p.id === Live.myPid() ? 'Aap' : p.name);
+      }
+      const b = $('#talkBubble');
+      if (names.length) { b.textContent = '🗣 ' + names.join(', ') + (names.length > 1 ? ' bol rahe hain' : ' bol raha hai…'); b.classList.add('on'); }
+      else b.classList.remove('on');
+      $$('.chip, .pl').forEach(el => el.classList.toggle('speaking', !!(el.dataset.pid && this.talkers[el.dataset.pid])));
+    },
+    onStatus(msg) {
+      if (msg.on) this.members[msg.pid] = true; else delete this.members[msg.pid];
+      const p = playerById(msg.pid);
+      if (p && msg.pid !== Live.myPid() && !msg.quiet) { toast(msg.on ? `📞 ${p.name} call mein aaya` : `📴 ${p.name} ne call chhodi`, 1800); SFX.blip(); }
+      this.render();
+    },
+    reset() { this.stop(); this.members = {}; this.talkers = {}; this.render(); },
+    render() {
+      const btn = $('#callBtn'), party = Live.isParty() && (G.mode === 'host' || G.myId);
+      btn.classList.toggle('hidden', !party);
+      btn.classList.toggle('on', this.on);
+      btn.classList.toggle('paused', this.on && this.paused);
+      const n = Object.keys(this.members).length;
+      btn.querySelector('span').textContent = this.on ? (this.paused ? 'Ruki hai' : `Call ON • ${n}`) : (n ? `Call (${n})` : 'Call');
+      $('#callMute').classList.toggle('hidden', !(party && this.on));
+      $('#callMute').textContent = this.muted ? '🔇' : '🎙';
+      $('#pttBtn').classList.toggle('hidden', !party || this.on);
+      $$('[data-pid]').forEach(el => el.classList.toggle('incall', !!this.members[el.dataset.pid]));
+    }
+  };
+  window.Call = Call;
+
+  function speakBubble(p, rms) { if (p) Call.speaking(p.id, rms); }
   // push-to-talk voice chat in party modes
   function setupPtt() {
     const btn = $('#pttBtn');
     let holding = false;
     const down = async e => {
       e.preventDefault();
-      if (holding || !Live.isParty() || Mic.busy || G.recording) return;
+      if (holding || !Live.isParty() || Mic.busy || G.recording || Call.on) return;
       if (!(await ensureMic())) return;
       holding = true; btn.classList.add('on'); SFX.blip(); Music.duck(true);
       if (!(await Mic.start())) { holding = false; btn.classList.remove('on'); toast(micErrorText(Mic.error()), 5000); return; }
-      Live.begin(true);
+      Live.begin('ptt');
     };
     const up = () => {
       if (!holding) return;
@@ -591,8 +754,10 @@
     btn.addEventListener('pointerdown', down);
     ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => btn.addEventListener(t, up));
     G.stopPtt = up;
+    $('#callBtn').addEventListener('click', e => { e.stopPropagation(); Call.toggle(); });
+    $('#callMute').addEventListener('click', e => { e.stopPropagation(); Call.toggleMute(); });
   }
-  function pttVisible() { $('#pttBtn').classList.toggle('hidden', !(G.mode === 'host' || (G.mode === 'client' && G.myId))); }
+  function pttVisible() { Call.render(); }
 
   // ---------------- mic test screen
   const MicTest = {
@@ -692,12 +857,13 @@
         await playMeme(m, 'DOBARA SUNO');
         $('#replayMeme').disabled = $('#readyBtn').disabled = false;
       };
-      const finish = r => { G.recording = false; resolve(r); };
+      const finish = r => { G.recording = false; Call.resume(); resolve(r); };
       $('#skipBtn').onclick = () => finish({ wav: '', score: 0, parts: { voice: 0, tone: 0, rhythm: 0, timing: 0 }, silent: true });
       $('#retryBtn').onclick = () => { $('#retryBox').classList.add('hidden'); $('#readyBtn').onclick(); };
       $('#readyBtn').onclick = async () => {
         unlockAudio();
         if (!(await ensureMic())) return;
+        Call.pause();
         tries++;
         G.recording = true;
         $('#turnControls').classList.add('hidden'); $('#recBox').classList.remove('hidden');
@@ -787,6 +953,7 @@
         const data = new Float32Array(an.fftSize);
         $('#screenTag').textContent = '🎤 ' + p.name.toUpperCase() + ' KI NAKAL'; $('#screenTag').classList.add('on');
         talking(true);
+        Live.hold = true;
         await new Promise(res => {
           let end = false;
           src.onended = () => { end = true; res(); };
@@ -800,6 +967,7 @@
           })();
           setTimeout(() => { if (!end) { end = true; try { src.stop(); } catch (e) {} res(); } }, (buf.duration + 1) * 1000);
         });
+        Live.hold = false;
       } catch (e) { console.error(e); }
       talking(false);
       $('#screenTag').classList.remove('on');
@@ -990,7 +1158,9 @@
         return;
       }
       case 'lobby':
-        G.players = msg.players; renderLobby(); return;
+        G.players = msg.players; renderLobby(); Call.render();
+        if (Call.on) Call.send({ on: 1, quiet: 1 });
+        return;
       case 'welcome':
         G.myId = msg.id; pttVisible(); return;
       case 'full':
@@ -1051,9 +1221,9 @@
   // ------------------------------------------------------------------ network glue
   window.NetIn = function (from, raw) {
     let msg; try { msg = JSON.parse(raw); } catch (e) { return; }
-    if (msg.t === 'live') {                       // real-time voice: never queued
+    if (msg.t === 'live' || msg.t === 'callst') {  // real-time voice: never queued
       if (G.mode === 'host') { if (msg.pid !== from) return; NET.broadcast(raw); }
-      Live.play(msg);
+      if (msg.t === 'live') Live.play(msg); else Call.onStatus(msg);
       return;
     }
     if (G.mode === 'host') {
@@ -1076,6 +1246,7 @@
     }
   };
   window.NetEvent = function (type, data) {
+    if (type === 'peerLeft') { delete Call.members[data]; Call.render(); }
     if (type === 'peerLeft' && G.mode === 'host') {
       const p = playerById(data);
       if (!p) return;
@@ -1101,11 +1272,12 @@
   function hostLobbyChanged() {
     NET.broadcast(JSON.stringify({ t: 'lobby', players: G.players }));
     renderLobby();
+    if (Call.on) Call.send({ on: 1, quiet: 1 });
   }
   function renderLobby() {
     const html = [0, 1, 2, 3].map(i => {
       const p = G.players[i];
-      return p ? `<div class="pl" style="--pc:${COLORS[p.cidx][0]}">🎤 ${esc(p.name)}<small>${p.id === 'host' ? 'HOST' : p.id === G.myId ? 'AAP' : ''}</small></div>`
+      return p ? `<div class="pl ${Call.members[p.id] ? 'incall' : ''}" data-pid="${esc(p.id)}" style="--pc:${COLORS[p.cidx][0]}">🎤 ${esc(p.name)}<small>${p.id === 'host' ? 'HOST' : p.id === G.myId ? 'AAP' : ''}</small></div>`
         : `<div class="pl empty">Khaali seat…</div>`;
     }).join('');
     $('#hostLobby').innerHTML = html; $('#clientLobby').innerHTML = html;
@@ -1129,6 +1301,7 @@
 
   // ------------------------------------------------------------------ navigation
   function goHome() {
+    Call.reset();
     G.running = false; G.mode = 'home'; G.players = []; G.myId = null; G.queue = null;
     Object.values(G.waiters).forEach(w => w(null));
     if (NET) NET.stopAll();
@@ -1258,8 +1431,8 @@
     if (go) {
       const v = go.dataset.go;
       if (v === 'leader') openLeader($$('.panel.show').map(p => p.id)[0]);
-      else if (v === 'mictest') MicTest.open($$('.panel.show').map(p => p.id)[0]);
-      else if (v === 'micBack') show(G.micBack || 'pHome');
+      else if (v === 'mictest') { Call.pause(); MicTest.open($$('.panel.show').map(p => p.id)[0]); }
+      else if (v === 'micBack') { show(G.micBack || 'pHome'); if (!G.recording && G.micBack !== 'pTurn') Call.resume(); }
       else if (v === 'leaderBack') show(G.leaderBack || 'pHome');
       if (v === 'home') show('pHome');
       else if (v === 'how') show('pHow');
@@ -1292,7 +1465,7 @@
   $('#mtFix').onclick = () => MicTest.autofix();
   $('#mtPlay').onclick = () => MicTest.play();
   $$('#pMic [data-eng]').forEach(b => b.onclick = () => { Mic.engine = b.dataset.eng; MicTest.renderEngine(); });
-  $('#retryMicTest').onclick = () => { G.micReturnTurn = true; MicTest.open('pTurn'); };
+  $('#retryMicTest').onclick = () => { MicTest.open('pTurn'); };
   $('#muteBtn').onclick = e => {
     e.stopPropagation(); unlockAudio();
     G.sound = (G.sound + 2) % 3; localStorage.setItem('mnSound', G.sound); OUT(); applySound();
