@@ -108,6 +108,7 @@
         <button class="btn blue" data-go="host">📡 Party Host karo</button>
         <button class="btn green" data-go="join">🔗 Party Join karo</button>
       </div>
+      <button class="btn big purple" data-go="online">🌍 Online Party (Internet)</button>
       <button class="btn ghost small" data-go="how">❓ Kaise khelein</button>
     </section>
 
@@ -119,7 +120,8 @@
         <li>Game aapki awaaz ko original se match karta hai: <b>Dialog, Tone, Rhythm, Timing</b>.</li>
         <li>Jitna % match, utne points! <b>40% se kam</b> = 0 points (audience tamatar maaregi 🍅).</li>
         <li>Multiplayer mein <b>sabki nakal sab sunte hain</b> — stage pe play hoti hai.</li>
-        <li><b>Party mode:</b> sab phones ek hi Wi-Fi / hotspot pe hon. Ek host kare, baaki join (max 4).</li>
+        <li><b>Wi-Fi Party:</b> sab phones ek hi Wi-Fi / hotspot pe hon. Ek host kare, baaki join (max 4).</li>
+        <li><b>🌍 Online Party:</b> internet se kahin se bhi! Ek dost <b>Room banaye</b>, baaki uska <b>Room Code</b> daal ke join karein.</li>
       </ol>
       <button class="btn gold" data-go="home">👍 Samajh gaya</button>
     </section>
@@ -164,6 +166,21 @@
         <button class="btn blue" id="joinManual">Join</button>
       </div>
       <div id="joinStatus" class="info"></div>
+      <button class="btn ghost small" data-go="leave">← Wapas</button>
+    </section>
+
+    <section id="pOnline" class="panel">
+      <h2>🌍 Online Party</h2>
+      <div class="info">Duniya mein kahin bhi baithe dosto ke saath khelo — bas internet chahiye. Max 4 players.</div>
+      <label class="lbl">Aapka naam</label>
+      <input id="onName" maxlength="12" placeholder="Player">
+      <button class="btn big gold" id="onCreate">➕ Naya Room banao</button>
+      <div class="or">— ya dost ke room mein jao —</div>
+      <div class="manual">
+        <input id="onCode" maxlength="7" placeholder="ROOM CODE" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:3px;font-weight:800">
+        <button class="btn green" id="onJoin">Join</button>
+      </div>
+      <div id="onlineStatus" class="info"></div>
       <button class="btn ghost small" data-go="leave">← Wapas</button>
     </section>
 
@@ -237,6 +254,7 @@
   <div id="toast"></div>
 </div>
 <script src="scorer.js"></script>
+<script src="online.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

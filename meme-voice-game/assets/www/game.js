@@ -17,7 +17,8 @@
   const HAIRCOL = ['#1d1410', '#5a2d0c', '#2b1b3d', '#0d0d0d'];
   const PASS = 40;                 // below this % = 0 points
   const native = !!window.Rec;
-  const hasNet = !!window.Net;
+  const hasNet = !!window.Net;   // native Wi-Fi bridge
+  let NET = window.Net || null;  // active transport: Wi-Fi bridge or Online relay
 
   const G = {
     mode: 'home', players: [], rounds: 5, localCount: 2, myId: null, running: false,
@@ -53,6 +54,30 @@
     const bin = atob(b64), u = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
     return u.buffer;
+  }
+
+  // 16-bit PCM WAV -> 8-bit mu-law WAV (half the size) for sending over the internet
+  function shrink(b64) {
+    if (!b64 || NET !== window.Online) return b64;
+    try {
+      const src = new DataView(b64ToAb(b64));
+      if (src.getUint16(20, true) !== 1 || src.getUint16(34, true) !== 16) return b64;
+      const rate = src.getUint32(24, true), n = (src.byteLength - 44) >> 1;
+      const buf = new ArrayBuffer(44 + n), v = new DataView(buf), u = new Uint8Array(buf);
+      const s4 = (o, s) => { for (let i = 0; i < 4; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+      s4(0, 'RIFF'); v.setUint32(4, 36 + n, true); s4(8, 'WAVE'); s4(12, 'fmt '); v.setUint32(16, 16, true);
+      v.setUint16(20, 7, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate, true);
+      v.setUint16(32, 1, true); v.setUint16(34, 8, true); s4(36, 'data'); v.setUint32(40, n, true);
+      for (let i = 0; i < n; i++) {
+        let x = src.getInt16(44 + 2 * i, true), sign = 0;
+        if (x < 0) { sign = 0x80; x = -x; }
+        x = Math.min(32635, x) + 132;
+        let exp = 7; for (let m = 0x4000; (x & m) === 0 && exp > 0; m >>= 1) exp--;
+        u[44 + i] = ~(sign | (exp << 4) | ((x >> (exp + 3)) & 0x0f)) & 0xff;
+      }
+      let bin = ''; for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+      return btoa(bin);
+    } catch (e) { return b64; }
   }
 
   // ------------------------------------------------------------------ sound effects
@@ -452,7 +477,7 @@
         if (G.mode === 'client' && msg.pid === G.myId) {
           const clip = await recordTurn(p, G.curMeme, false);
           $('#judging').textContent = '📤 Bhej rahe hain…';
-          Net.send(JSON.stringify(Object.assign({ t: 'clip', pid: G.myId }, clip)));
+          NET.send(JSON.stringify(Object.assign({ t: 'clip', pid: G.myId }, clip, { wav: shrink(clip.wav) })));
           return;
         }
         if (msg.pid !== G.myId) {
@@ -516,7 +541,7 @@
 
   // ------------------------------------------------------------------ director (solo / local / host)
   function all(msg) {
-    if (G.mode === 'host') Net.broadcast(JSON.stringify(msg));
+    if (G.mode === 'host') NET.broadcast(JSON.stringify(msg));
     return handle(msg);
   }
   function waitClip(pid, ms) {
@@ -527,7 +552,7 @@
   }
   async function getClip(p, m) {
     const isLocal = G.mode !== 'host' || p.id === 'host';
-    if (G.mode === 'host') Net.broadcast(JSON.stringify({ t: 'turn', pid: p.id }));
+    if (G.mode === 'host') NET.broadcast(JSON.stringify({ t: 'turn', pid: p.id }));
     renderHud(p.id);
     if (isLocal) return recordTurn(p, m, G.mode === 'local' && G.players.length > 1);
     await handle({ t: 'turn', pid: p.id });
@@ -550,7 +575,7 @@
         if (!G.running) return;
         const pts = clip.score >= PASS ? clip.score : 0;
         p.score += pts; p.last = pts;
-        await all({ t: 'perform', pid: p.id, wav: clip.wav, score: clip.score, parts: clip.parts, silent: clip.silent, pts, total: p.score });
+        await all({ t: 'perform', pid: p.id, wav: shrink(clip.wav), score: clip.score, parts: clip.parts, silent: clip.silent, pts, total: p.score });
       }
       if (!G.running) return;
       if (G.players.length > 1 || r === G.rounds)
@@ -564,12 +589,12 @@
     let msg; try { msg = JSON.parse(raw); } catch (e) { return; }
     if (G.mode === 'host') {
       if (msg.t === 'hello') {
-        if (G.running) { Net.sendTo(from, JSON.stringify({ t: 'busy' })); setTimeout(() => Net.kick(from), 500); return; }
+        if (G.running) { NET.sendTo(from, JSON.stringify({ t: 'busy' })); setTimeout(() => NET.kick(from), 500); return; }
         const used = G.players.map(p => p.cidx);
         const cidx = [0, 1, 2, 3].find(i => !used.includes(i));
-        if (cidx === undefined) { Net.sendTo(from, JSON.stringify({ t: 'full' })); return; }
+        if (cidx === undefined) { NET.sendTo(from, JSON.stringify({ t: 'full' })); return; }
         G.players.push({ id: from, name: (msg.name || 'Player').slice(0, 12), cidx, score: 0 });
-        Net.sendTo(from, JSON.stringify({ t: 'welcome', id: from }));
+        NET.sendTo(from, JSON.stringify({ t: 'welcome', id: from }));
         hostLobbyChanged();
         SFX.ding();
         toast(`${msg.name} party mein aaya! 🎉`);
@@ -588,20 +613,23 @@
       if (G.running) { p.gone = true; toast(`${p.name} chala gaya 😢`); if (G.waiters[data]) G.waiters[data](null); }
       else { G.players = G.players.filter(x => x.id !== data); hostLobbyChanged(); }
     } else if (type === 'connected' && G.mode === 'client') {
-      Net.scanStop();
-      Net.send(JSON.stringify({ t: 'hello', name: G.myName }));
+      NET.scanStop();
+      NET.send(JSON.stringify({ t: 'hello', name: G.myName }));
       $('#joinStatus').textContent = '';
       show('pWait'); $('#waitText').textContent = 'Connected! Host ke show shuru karne ka intezaar… ⏳';
     } else if (type === 'disconnected' && G.mode === 'client') {
       toast('Host se connection toot gaya 📴', 4000); goHome();
     } else if (type === 'error' && G.mode === 'client') {
-      $('#joinStatus').textContent = '❌ ' + data + ' — same Wi-Fi/hotspot pe ho?';
+      if (NET === window.Online) { $('#onlineStatus').textContent = '❌ ' + data; G.mode = 'home'; }
+      else $('#joinStatus').textContent = '❌ ' + data + ' — same Wi-Fi/hotspot pe ho?';
+    } else if (type === 'relayLost' && G.mode === 'host') {
+      toast('Internet connection toot gaya 📴', 4000); goHome();
     } else if (type === 'hostFound' && G.mode === 'client') {
       try { const h = JSON.parse(data); G.hostsSeen[h.ip] = Object.assign(h, { seen: Date.now() }); renderHosts(); } catch (e) {}
     }
   };
   function hostLobbyChanged() {
-    Net.broadcast(JSON.stringify({ t: 'lobby', players: G.players }));
+    NET.broadcast(JSON.stringify({ t: 'lobby', players: G.players }));
     renderLobby();
   }
   function renderLobby() {
@@ -626,14 +654,16 @@
     G.myName = ($('#joinName').value.trim() || 'Player').slice(0, 12);
     localStorage.setItem('mnName', G.myName);
     $('#joinStatus').textContent = '⏳ ' + ip + ' se jud rahe hain…';
-    Net.join(ip);
+    NET.join(ip);
   }
 
   // ------------------------------------------------------------------ navigation
   function goHome() {
     G.running = false; G.mode = 'home'; G.players = []; G.myId = null; G.queue = null;
     Object.values(G.waiters).forEach(w => w(null));
-    if (hasNet) Net.stopAll();
+    if (NET) NET.stopAll();
+    if (window.Online) Online.stopAll();
+    NET = window.Net || null;
     clearInterval(G.scanTimer);
     hud(false); screenIdle(); talking(false); crowd('calm'); currentOnStage = '__'; bringOn(null);
     show('pHome');
@@ -666,25 +696,73 @@
   }
   function startHosting() {
     if (!hasNet) { toast('Party mode sirf app mein chalega'); return; }
+    NET = window.Net;
     G.mode = 'host';
     const name = ($('#hostName').value.trim() || localStorage.getItem('mnName') || 'Host').slice(0, 12);
     $('#hostName').value = name;
-    const ip = Net.hostStart(name);
+    const ip = NET.hostStart(name);
     if (!ip) { toast('Host start nahi hua — Wi-Fi ya Hotspot on karo'); G.mode = 'home'; return; }
     G.players = [{ id: 'host', name, cidx: 0, score: 0 }];
+    $('#pHost h2').textContent = '📡 Party Host';
     $('#hostInfo').innerHTML = `Dosto ko bolo same Wi-Fi/hotspot pe <b>Party Join</b> dabayein.<br>Ya IP daalein: <b>${esc(ip)}</b>`;
     renderLobby();
     show('pHost');
   }
   function startJoin() {
     if (!hasNet) { toast('Party mode sirf app mein chalega'); return; }
+    NET = window.Net;
     G.mode = 'client'; G.hostsSeen = {};
     $('#joinName').value = localStorage.getItem('mnName') || '';
     $('#joinStatus').textContent = '';
     renderHosts();
-    Net.scanStart();
+    NET.scanStart();
     clearInterval(G.scanTimer); G.scanTimer = setInterval(renderHosts, 1500);
     show('pJoin');
+  }
+
+  // ---------------- online (internet) party
+  function openOnline() {
+    $('#onName').value = localStorage.getItem('mnName') || '';
+    $('#onlineStatus').textContent = '';
+    $('#onCreate').disabled = $('#onJoin').disabled = false;
+    show('pOnline');
+  }
+  function onlineName() {
+    const n = ($('#onName').value.trim() || 'Player').slice(0, 12);
+    localStorage.setItem('mnName', n); return n;
+  }
+  async function onlineCreate() {
+    const name = onlineName();
+    NET = Online; G.mode = 'host';
+    $('#onCreate').disabled = $('#onJoin').disabled = true;
+    $('#onlineStatus').textContent = '⏳ Room ban raha hai…';
+    let code;
+    try { code = await Online.createRoom(); }
+    catch (e) {
+      $('#onCreate').disabled = $('#onJoin').disabled = false;
+      if (G.mode === 'host') { $('#onlineStatus').textContent = '❌ ' + e.message + ' — internet check karo'; G.mode = 'home'; NET = window.Net || null; }
+      return;
+    }
+    if (G.mode !== 'host') return;
+    G.players = [{ id: 'host', name, cidx: 0, score: 0 }];
+    $('#hostName').value = name;
+    $('#pHost h2').textContent = '🌍 Online Room';
+    $('#hostInfo').innerHTML = `Dosto ko ye <b>Room Code</b> bhejo:<div class="roomCode">${code}</div>` +
+      `<button class="btn ghost small" id="copyCode">📋 Code copy karo</button>Woh <b style="font-size:inherit">🌍 Online Party → Join</b> mein daalein. Kahin se bhi, kisi bhi internet pe!`;
+    $('#copyCode').onclick = () => {
+      const t = `Meme Nakal Star khelo! 🎤 Online Party → Join → Room code: ${code}`;
+      (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Code copy ho gaya ✅'), () => toast('Code: ' + code));
+    };
+    renderLobby();
+    show('pHost');
+  }
+  function onlineJoin() {
+    const code = $('#onCode').value.trim().toUpperCase();
+    if (code.replace(/[^A-Z0-9]/g, '').length !== 6) { $('#onlineStatus').textContent = '❌ 6 akshar ka room code daalo'; return; }
+    G.myName = onlineName();
+    NET = Online; G.mode = 'client';
+    $('#onlineStatus').textContent = '⏳ Room dhoondh rahe hain…';
+    Online.join(code);
   }
 
   window.onBackButton = async function () {
@@ -711,6 +789,7 @@
       else if (v === 'local') setupLocal(false);
       else if (v === 'host') startHosting();
       else if (v === 'join') startJoin();
+      else if (v === 'online') openOnline();
       else if (v === 'leave') goHome();
     }
     const pc = e.target.closest('[data-pc]');
@@ -722,7 +801,7 @@
   $('#startHost').onclick = () => {
     if (G.players.length < 2) return;
     localStorage.setItem('mnName', G.players[0].name);
-    Net.setLobbyOpen(false);
+    NET.setLobbyOpen(false);
     hidePanels();
     director().catch(e => { console.error(e); toast('Error: ' + e.message); });
   };
@@ -730,12 +809,14 @@
     if (G.mode === 'host' && G.players[0]) { G.players[0].name = $('#hostName').value.trim().slice(0, 12) || 'Host'; hostLobbyChanged(); }
   });
   $('#joinManual').onclick = () => doJoin($('#joinIp').value.trim());
+  $('#onCreate').onclick = onlineCreate;
+  $('#onJoin').onclick = onlineJoin;
   $('#againBtn').onclick = () => {
     if (G.mode === 'host') {
       G.players = G.players.filter(p => !p.gone);
       G.players.forEach(p => p.score = 0);
-      Net.broadcast(JSON.stringify({ t: 'reset', players: G.players }));
-      hud(false); screenIdle(); Net.setLobbyOpen(true); renderLobby(); show('pHost');
+      NET.broadcast(JSON.stringify({ t: 'reset', players: G.players }));
+      hud(false); screenIdle(); NET.setLobbyOpen(true); renderLobby(); show('pHost');
     } else { hud(false); hidePanels(); director(); }
   };
 

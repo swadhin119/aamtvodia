@@ -163,7 +163,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 .panel.bottom { top: auto; bottom: 2%; transform: translate(-50%, 30px); }
 .panel.bottom.show { transform: translate(-50%, 0); }
 .panel.floaty { top: 52%; }
-#pHome.show, #pHow.show, #pSetup.show, #pHost.show, #pJoin.show, #pBoard.show, #pFinal.show { top: 58%; }
+#pHome.show, #pHow.show, #pSetup.show, #pHost.show, #pJoin.show, #pOnline.show, #pBoard.show, #pFinal.show { top: 58%; }
 
 .logo { display: flex; flex-direction: column; line-height: .92; margin: -4px 0 6px; font-weight: 900; }
 .logo .l1 { font-size: 46px; color: #7ef0ff; text-shadow: 0 0 16px #23c4ff, 3px 3px 0 #1d2a8a; letter-spacing: 4px; }
@@ -197,6 +197,9 @@ input:focus { border-color: #ffd84d; }
 .btn.blue { background: linear-gradient(#4dabff, #1f5fd1); }
 .btn.green { background: linear-gradient(#5dff8f, #14a54a); color: #002a10; text-shadow: none; }
 .btn.red { background: linear-gradient(#ff4d6d, #c40f3a); }
+.btn.purple { background: linear-gradient(#b36bff, #6a1fd1); }
+.roomCode { font-size: 40px; font-weight: 900; letter-spacing: 8px; color: #ffd84d; margin: 6px 0; text-shadow: 0 0 16px #ff9e2c, 3px 3px 0 #b8329c; user-select: text; -webkit-user-select: text; }
+.or { margin: 10px 0 6px; font-size: 13px; color: #b9a6e6; }
 .btn.ghost { background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 2px rgba(255,255,255,.2); }
 .btn.mini { width: 40px; height: 40px; margin: 0; padding: 0; font-size: 22px; display: inline-block; }
 .row2 { display: flex; gap: 10px; } .row2 .btn { flex: 1; }

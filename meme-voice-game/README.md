@@ -9,8 +9,13 @@ game scores how close the imitation is (dialogue, tone, rhythm, timing). Score b
 - **Ek Phone (Pass & Play)** – 2–4 players share one phone.
 - **Party (Wi-Fi / hotspot)** – one phone hosts, up to 3 more join (max 4). Every phone hears every imitation.
   Hosts are found automatically on the same network, or join by typing the host IP.
+- **Online Party (internet)** – one player creates a room and shares the 6-letter room code; up to 3 others join
+  from anywhere. Traffic goes through free public MQTT relays (EMQX, HiveMQ, Mosquitto as fallbacks, WSS ports
+  8084/8884/8081). Messages are AES-GCM encrypted with a key derived from the room code, and the topic is a hash
+  of the code, so others on the public relay cannot find or read a room. Audio is sent as 8-bit mu-law WAV.
 
 ## Layout
+- `assets/www/online.js` – minimal MQTT-over-WebSocket client + encrypted room transport.
 - `src/` – native shell: WebView, mic recorder (16 kHz WAV), local TCP/UDP multiplayer bridge.
 - `assets/www/` – stage graphics, game logic (`game.js`), voice scorer (`scorer.js`), memes.
 - `tools/prepare_memes.py` – converts source meme videos into `assets/www/memes` (≤8 s, 360p).
