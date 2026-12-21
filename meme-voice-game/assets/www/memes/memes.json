@@ -1,0 +1,512 @@
+[
+ {
+  "id": "001",
+  "title": "Ahhh... Funny Laugh",
+  "dur": 5.71
+ },
+ {
+  "id": "002",
+  "title": "2000 Years Later",
+  "dur": 2.67
+ },
+ {
+  "id": "003",
+  "title": "50 Ruppee Kaat Overacting Ke",
+  "dur": 3.75
+ },
+ {
+  "id": "004",
+  "title": "A Few Moments Later",
+  "dur": 2.29
+ },
+ {
+  "id": "005",
+  "title": "Aabey Saale",
+  "dur": 3.83
+ },
+ {
+  "id": "006",
+  "title": "Aaiye Dekhte Hai Maza Aayega",
+  "dur": 3.25
+ },
+ {
+  "id": "007",
+  "title": "Aaj Mood Nahi Kar Raha, Kal Dekhte Hai",
+  "dur": 8.0
+ },
+ {
+  "id": "008",
+  "title": "Aaj Ke Liye Filhal Itna Hi",
+  "dur": 8.0
+ },
+ {
+  "id": "009",
+  "title": "Ahh Ha Wah Wah Wah",
+  "dur": 7.79
+ },
+ {
+  "id": "010",
+  "title": "Ab Tu Gaya Beta (Puneet Superstar)",
+  "dur": 8.0
+ },
+ {
+  "id": "011",
+  "title": "Abey Jaldi Bol",
+  "dur": 4.64
+ },
+ {
+  "id": "012",
+  "title": "Abey Apna Kaam Kar",
+  "dur": 8.0
+ },
+ {
+  "id": "013",
+  "title": "Abhi Maza Aayega Na Bhidu",
+  "dur": 3.79
+ },
+ {
+  "id": "014",
+  "title": "Ruk Tere Ko Abhi Batata Hu",
+  "dur": 4.83
+ },
+ {
+  "id": "015",
+  "title": "Aise Mai Bada Sakht Launda Hu",
+  "dur": 6.61
+ },
+ {
+  "id": "016",
+  "title": "Are You Comedy Me",
+  "dur": 4.23
+ },
+ {
+  "id": "017",
+  "title": "Are Baba",
+  "dur": 1.17
+ },
+ {
+  "id": "018",
+  "title": "Arey Band Kar (Jethalal)",
+  "dur": 5.81
+ },
+ {
+  "id": "019",
+  "title": "Arey Deva Ye Gadbad Hai Baba (Baburao)",
+  "dur": 6.62
+ },
+ {
+  "id": "020",
+  "title": "Arey Mera Gaand Pht Gya",
+  "dur": 8.0
+ },
+ {
+  "id": "021",
+  "title": "Asambhav Asambhav Bhen Hod Carryminati",
+  "dur": 4.67
+ },
+ {
+  "id": "022",
+  "title": "Aukat Me Raho",
+  "dur": 1.71
+ },
+ {
+  "id": "023",
+  "title": "Ayo Come Look At This",
+  "dur": 5.99
+ },
+ {
+  "id": "024",
+  "title": "Bas Hawa Nikal Gayi Nayak Interview",
+  "dur": 2.86
+ },
+ {
+  "id": "025",
+  "title": "Bhai Bahut Neech Aadmi Hai Tu",
+  "dur": 8.0
+ },
+ {
+  "id": "026",
+  "title": "CID Kuchh To Gadbad Hai Daya",
+  "dur": 3.81
+ },
+ {
+  "id": "027",
+  "title": "Chal Jhoota",
+  "dur": 2.93
+ },
+ {
+  "id": "028",
+  "title": "Chalo",
+  "dur": 1.49
+ },
+ {
+  "id": "029",
+  "title": "Cheating Karta Hai Tu",
+  "dur": 5.94
+ },
+ {
+  "id": "030",
+  "title": "Chi Chi Wow Nice",
+  "dur": 8.0
+ },
+ {
+  "id": "031",
+  "title": "Chutiya Banaya Tumko",
+  "dur": 1.79
+ },
+ {
+  "id": "032",
+  "title": "Dil Se Bura Lagta Hai",
+  "dur": 5.34
+ },
+ {
+  "id": "033",
+  "title": "Dimag Kharab Ho Jayega",
+  "dur": 5.92
+ },
+ {
+  "id": "034",
+  "title": "Haan Maloom Hai, Baap Ko Mat Sikha",
+  "dur": 1.71
+ },
+ {
+  "id": "035",
+  "title": "Haan Ye Karlo Pehle",
+  "dur": 2.38
+ },
+ {
+  "id": "036",
+  "title": "Hamare Yaha Aisa Hi Hota H",
+  "dur": 2.08
+ },
+ {
+  "id": "037",
+  "title": "Hey Bhagwan (Hindustani Bhau)",
+  "dur": 7.17
+ },
+ {
+  "id": "038",
+  "title": "Hindustani Bhau Tapa Tap",
+  "dur": 5.08
+ },
+ {
+  "id": "039",
+  "title": "I Am Sorry Babu",
+  "dur": 2.35
+ },
+ {
+  "id": "040",
+  "title": "Ishow Speed",
+  "dur": 5.36
+ },
+ {
+  "id": "041",
+  "title": "Jhoot Bolo",
+  "dur": 8.0
+ },
+ {
+  "id": "042",
+  "title": "Jhooth Bol Raha Hai",
+  "dur": 2.88
+ },
+ {
+  "id": "043",
+  "title": "Kab Ho Gaya Ye",
+  "dur": 8.0
+ },
+ {
+  "id": "044",
+  "title": "Kaise Kaise Log Rahte Hai Yaar Yaha Par",
+  "dur": 2.92
+ },
+ {
+  "id": "045",
+  "title": "Kesa Laga Mera Mazak",
+  "dur": 6.08
+ },
+ {
+  "id": "046",
+  "title": "Khopdi Tod Saale Ka (Babu Rao)",
+  "dur": 3.5
+ },
+ {
+  "id": "047",
+  "title": "Kya Baat Kar Raha Hai",
+  "dur": 8.0
+ },
+ {
+  "id": "048",
+  "title": "Kya Haal Hai Ke Haal Hai",
+  "dur": 3.0
+ },
+ {
+  "id": "049",
+  "title": "Ye Kar Kya Raha Hai Yaha Par",
+  "dur": 2.0
+ },
+ {
+  "id": "050",
+  "title": "Jis Raah Pe Tum Chal Rahe Ho Beta",
+  "dur": 8.0
+ },
+ {
+  "id": "051",
+  "title": "Mai Nahi Bataunga",
+  "dur": 1.93
+ },
+ {
+  "id": "052",
+  "title": "Maut Ko Chhu Ke",
+  "dur": 3.42
+ },
+ {
+  "id": "053",
+  "title": "Mein Gareeb Hun",
+  "dur": 4.38
+ },
+ {
+  "id": "054",
+  "title": "Mere Saath Anyay Hua Hai",
+  "dur": 6.18
+ },
+ {
+  "id": "055",
+  "title": "Mujhe Maro Mai Koi Mandhir Ka Ghanta Rajpal Yadav",
+  "dur": 6.71
+ },
+ {
+  "id": "056",
+  "title": "One Infinity Later",
+  "dur": 2.38
+ },
+ {
+  "id": "057",
+  "title": "Raha Nhi Jata Tadap Hi Aisi Hai",
+  "dur": 6.08
+ },
+ {
+  "id": "058",
+  "title": "Raja Ji Apni Shaktiyon Ka Istemaal",
+  "dur": 8.0
+ },
+ {
+  "id": "059",
+  "title": "Shabash Shabash (CarryMinati)",
+  "dur": 5.9
+ },
+ {
+  "id": "060",
+  "title": "Saanp Ko Dekha Aur Tere Ko Dekha",
+  "dur": 6.42
+ },
+ {
+  "id": "061",
+  "title": "Sakht Launda, Yahan Mein Pigal Gaya",
+  "dur": 6.97
+ },
+ {
+  "id": "062",
+  "title": "Shabash Beta Bahut Badhiya (Kaleen Bhaiya)",
+  "dur": 3.16
+ },
+ {
+  "id": "063",
+  "title": "Tension Nahi Lene Ka Apun Haina",
+  "dur": 3.37
+ },
+ {
+  "id": "064",
+  "title": "Tera Baap Yahan Chhorr Kar Gaya Tha",
+  "dur": 2.62
+ },
+ {
+  "id": "065",
+  "title": "Tera Toh Game Bajana Padega",
+  "dur": 6.88
+ },
+ {
+  "id": "066",
+  "title": "Dhua Nikal Jayega (Raja Gujjar)",
+  "dur": 8.0
+ },
+ {
+  "id": "067",
+  "title": "Teri Dada Giri Nikal Dunga Main (Hindustani Bhau)",
+  "dur": 1.86
+ },
+ {
+  "id": "068",
+  "title": "Tu Samjha Nai Tu Samjha Nehi",
+  "dur": 8.0
+ },
+ {
+  "id": "069",
+  "title": "Tum Rehne Do Tauba Tauba",
+  "dur": 7.76
+ },
+ {
+  "id": "070",
+  "title": "Utha Le Re Baba Uthale",
+  "dur": 7.36
+ },
+ {
+  "id": "071",
+  "title": "Wah Kya Acting Kar Raha Hai",
+  "dur": 3.9
+ },
+ {
+  "id": "072",
+  "title": "Wah Kya Scene Hai Modiji",
+  "dur": 6.04
+ },
+ {
+  "id": "073",
+  "title": "Wah Didi Wah Didi",
+  "dur": 6.98
+ },
+ {
+  "id": "074",
+  "title": "Arab Idol Boy",
+  "dur": 8.0
+ },
+ {
+  "id": "075",
+  "title": "Ye Hai Hamra Munna",
+  "dur": 3.05
+ },
+ {
+  "id": "076",
+  "title": "Yeh Koi Tareeka Hai Bheek Mangne Ka",
+  "dur": 1.58
+ },
+ {
+  "id": "077",
+  "title": "Yeh Toh Latest News Hai",
+  "dur": 4.13
+ },
+ {
+  "id": "078",
+  "title": "Yehi Nahi, Abhi Aur Suniye",
+  "dur": 3.6
+ },
+ {
+  "id": "079",
+  "title": "Zias Laughing",
+  "dur": 6.11
+ },
+ {
+  "id": "080",
+  "title": "Aaj Mood Nahi (Dhruv)",
+  "dur": 8.0
+ },
+ {
+  "id": "081",
+  "title": "Ab Bol Na",
+  "dur": 8.0
+ },
+ {
+  "id": "082",
+  "title": "Abbu Aa Rahe Hai",
+  "dur": 5.76
+ },
+ {
+  "id": "083",
+  "title": "Abe Ma Chuda Na",
+  "dur": 2.86
+ },
+ {
+  "id": "084",
+  "title": "Aee Ohh",
+  "dur": 7.85
+ },
+ {
+  "id": "085",
+  "title": "Akshay Kumar Smiling",
+  "dur": 2.23
+ },
+ {
+  "id": "086",
+  "title": "Animal",
+  "dur": 8.0
+ },
+ {
+  "id": "087",
+  "title": "Areh Kehna Kya Chahty Ho",
+  "dur": 2.62
+ },
+ {
+  "id": "088",
+  "title": "Arey Mai Kya Karu Arpit",
+  "dur": 3.18
+ },
+ {
+  "id": "089",
+  "title": "Baap Ki Chaddi",
+  "dur": 8.0
+ },
+ {
+  "id": "090",
+  "title": "Baap Ko Bhej",
+  "dur": 2.79
+ },
+ {
+  "id": "091",
+  "title": "Baman Ladki",
+  "dur": 8.0
+ },
+ {
+  "id": "092",
+  "title": "Mystery",
+  "dur": 3.88
+ },
+ {
+  "id": "093",
+  "title": "Guy Singing Laughing",
+  "dur": 5.82
+ },
+ {
+  "id": "094",
+  "title": "Hindustani Bhau Robert B Weide",
+  "dur": 8.0
+ },
+ {
+  "id": "095",
+  "title": "Kon Bhonk Raha Hai Badtameez",
+  "dur": 2.52
+ },
+ {
+  "id": "096",
+  "title": "Kuch To Gadbad He Daya",
+  "dur": 3.76
+ },
+ {
+  "id": "097",
+  "title": "Lekin 1 Second (CarryMinati)",
+  "dur": 4.04
+ },
+ {
+  "id": "098",
+  "title": "Hindustani Bhau Classic",
+  "dur": 8.0
+ },
+ {
+  "id": "099",
+  "title": "Parhai Likhai Karo",
+  "dur": 8.0
+ },
+ {
+  "id": "100",
+  "title": "Salman Khan Laughing",
+  "dur": 3.95
+ },
+ {
+  "id": "101",
+  "title": "Ye Bik Gayi Hai Gormint",
+  "dur": 8.0
+ },
+ {
+  "id": "102",
+  "title": "Ye Sab Kya Dekhna Pad Raha Hai",
+  "dur": 6.43
+ }
+]

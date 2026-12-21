@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Meme Nakal Star</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <!-- ================= THE STAGE (always visible) ================= -->
+  <div id="stage">
+    <div class="backwall"></div>
+    <div class="truss">
+      <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+    </div>
+    <div class="beam beam-l"></div>
+    <div class="beam beam-r"></div>
+    <div class="beam beam-c"></div>
+
+    <!-- big LED screen showing the meme -->
+    <div id="screen">
+      <div class="bulbs"></div>
+      <div class="screen-inner">
+        <video id="memeVid" playsinline webkit-playsinline preload="auto"></video>
+        <div id="screenText"><b>MEME</b><span>NAKAL STAR</span></div>
+        <div id="screenTag"></div>
+      </div>
+    </div>
+
+    <div class="curtain curtain-l"></div>
+    <div class="curtain curtain-r"></div>
+    <div class="valance"></div>
+
+    <div class="floor"><div class="planks"></div><div class="floorlights"></div></div>
+
+    <!-- performer -->
+    <div id="performer">
+      <div id="nameTag">PLAYER 1</div>
+      <svg id="avatar" viewBox="0 0 200 300" aria-hidden="true">
+        <defs>
+          <radialGradient id="skinG" cx="45%" cy="40%" r="65%"><stop offset="0" stop-color="#ffd9b8"/><stop offset="1" stop-color="#e0a57c"/></radialGradient>
+          <linearGradient id="shirtG" x1="0" x2="0" y1="0" y2="1"><stop offset="0" class="shirt-top"/><stop offset="1" class="shirt-bot"/></linearGradient>
+        </defs>
+        <ellipse cx="100" cy="292" rx="62" ry="8" fill="rgba(0,0,0,.45)"/>
+        <!-- legs -->
+        <rect x="72" y="215" width="22" height="72" rx="9" fill="#23263a"/>
+        <rect x="106" y="215" width="22" height="72" rx="9" fill="#23263a"/>
+        <ellipse cx="80" cy="288" rx="17" ry="7" fill="#111"/>
+        <ellipse cx="120" cy="288" rx="17" ry="7" fill="#111"/>
+        <!-- body -->
+        <g id="armL"><rect x="34" y="135" width="20" height="70" rx="10" fill="url(#shirtG)"/><circle cx="44" cy="208" r="11" fill="url(#skinG)"/></g>
+        <g id="armR"><rect x="146" y="135" width="20" height="70" rx="10" fill="url(#shirtG)"/><circle cx="156" cy="208" r="11" fill="url(#skinG)"/></g>
+        <path d="M50 150 Q50 128 74 124 L126 124 Q150 128 150 150 L146 226 Q100 236 54 226 Z" fill="url(#shirtG)"/>
+        <path d="M88 124 L100 146 L112 124 Z" fill="#fff" opacity=".9"/>
+        <path d="M97 140 L103 140 L106 178 L100 186 L94 178 Z" fill="#14151f"/>
+        <rect x="90" y="106" width="20" height="20" rx="6" fill="#e2a87f"/>
+        <!-- head -->
+        <g id="head">
+          <circle cx="60" cy="72" r="10" fill="#e8b08a"/>
+          <circle cx="140" cy="72" r="10" fill="#e8b08a"/>
+          <ellipse cx="100" cy="68" rx="40" ry="44" fill="url(#skinG)"/>
+          <path id="hair" d="M58 62 Q56 22 100 20 Q146 22 142 62 Q132 40 100 42 Q70 40 58 62 Z" fill="#1d1410"/>
+          <g id="eyes">
+            <ellipse cx="84" cy="66" rx="8" ry="9" fill="#fff"/><ellipse cx="116" cy="66" rx="8" ry="9" fill="#fff"/>
+            <circle class="pupil" cx="85" cy="68" r="4.2" fill="#1b1b1b"/><circle class="pupil" cx="117" cy="68" r="4.2" fill="#1b1b1b"/>
+          </g>
+          <path id="browL" d="M74 52 Q84 46 93 52" stroke="#1d1410" stroke-width="4" fill="none" stroke-linecap="round"/>
+          <path id="browR" d="M107 52 Q116 46 126 52" stroke="#1d1410" stroke-width="4" fill="none" stroke-linecap="round"/>
+          <path d="M100 70 Q96 84 101 86" stroke="#c98763" stroke-width="3" fill="none" stroke-linecap="round"/>
+          <ellipse cx="74" cy="84" rx="7" ry="4" fill="#ff8c8c" opacity=".45"/><ellipse cx="126" cy="84" rx="7" ry="4" fill="#ff8c8c" opacity=".45"/>
+          <ellipse id="mouth" cx="100" cy="96" rx="12" ry="2.5" fill="#6b0f1a" stroke="#4a0710" stroke-width="1.5"/>
+          <rect id="teeth" x="92" y="93" width="16" height="3" rx="1" fill="#fff" opacity="0"/>
+        </g>
+      </svg>
+      <!-- mic stand in front -->
+      <svg id="micstand" viewBox="0 0 100 300" aria-hidden="true">
+        <rect x="47" y="40" width="6" height="250" fill="#9aa0b4"/>
+        <rect x="48" y="40" width="2" height="250" fill="#e6e9f5"/>
+        <ellipse cx="50" cy="292" rx="34" ry="6" fill="#2c2f3e"/>
+        <path d="M42 46 L58 46 L56 18 L44 18 Z" fill="#2c2f3e"/>
+        <ellipse cx="50" cy="14" rx="11" ry="13" fill="#5c6278"/>
+        <ellipse cx="50" cy="14" rx="11" ry="13" fill="url(#meshPattern)"/>
+        <defs><pattern id="meshPattern" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".9" fill="#c8cbe0"/></pattern></defs>
+      </svg>
+      <div id="soundRings"><i></i><i></i><i></i></div>
+    </div>
+
+    <div id="audience"></div>
+    <div id="fx"></div>
+  </div>
+
+  <!-- ================= HUD ================= -->
+  <div id="hud" class="hidden">
+    <div id="roundPill">ROUND 1/5</div>
+    <div id="scoreBar"></div>
+  </div>
+
+  <!-- ================= SCREENS / PANELS ================= -->
+  <div id="panels">
+
+    <section id="pHome" class="panel show">
+      <div class="logo"><span class="l1">MEME</span><span class="l2">NAKAL</span><span class="l3">★ STAR ★</span></div>
+      <p class="tag">Meme suno • Mic pakdo • Nakal maaro • Points jeeto!</p>
+      <button class="btn big gold" data-go="solo">🎤 Solo Khelo</button>
+      <button class="btn big pink" data-go="local">📱 Ek Phone, 2-4 Players</button>
+      <div class="row2">
+        <button class="btn blue" data-go="host">📡 Party Host karo</button>
+        <button class="btn green" data-go="join">🔗 Party Join karo</button>
+      </div>
+      <button class="btn ghost small" data-go="how">❓ Kaise khelein</button>
+    </section>
+
+    <section id="pHow" class="panel">
+      <h2>Kaise khelein?</h2>
+      <ol class="how">
+        <li>Stage ki badi screen pe ek <b>random meme</b> chalega — dhyan se suno.</li>
+        <li>Aapki baari aane pe <b>🎤 Ready</b> dabao, 3-2-1 ke baad meme ki <b>hubahu nakal</b> karo.</li>
+        <li>Game aapki awaaz ko original se match karta hai: <b>Dialog, Tone, Rhythm, Timing</b>.</li>
+        <li>Jitna % match, utne points! <b>40% se kam</b> = 0 points (audience tamatar maaregi 🍅).</li>
+        <li>Multiplayer mein <b>sabki nakal sab sunte hain</b> — stage pe play hoti hai.</li>
+        <li><b>Party mode:</b> sab phones ek hi Wi-Fi / hotspot pe hon. Ek host kare, baaki join (max 4).</li>
+      </ol>
+      <button class="btn gold" data-go="home">👍 Samajh gaya</button>
+    </section>
+
+    <section id="pSetup" class="panel">
+      <h2 id="setupTitle">Players</h2>
+      <div id="nameInputs"></div>
+      <div class="stepper" id="countStepper">
+        <span>Players</span>
+        <button class="btn mini" data-pc="-1">−</button><b id="pcVal">2</b><button class="btn mini" data-pc="1">+</button>
+      </div>
+      <div class="stepper">
+        <span>Rounds</span>
+        <button class="btn mini" data-rc="-1">−</button><b id="rcVal">5</b><button class="btn mini" data-rc="1">+</button>
+      </div>
+      <button class="btn big gold" id="startLocal">🎬 Show Shuru!</button>
+      <button class="btn ghost small" data-go="home">← Wapas</button>
+    </section>
+
+    <section id="pHost" class="panel">
+      <h2>📡 Party Host</h2>
+      <div id="hostInfo" class="info"></div>
+      <label class="lbl">Aapka naam</label>
+      <input id="hostName" maxlength="12" placeholder="Host">
+      <div class="lobby" id="hostLobby"></div>
+      <div class="stepper">
+        <span>Rounds</span>
+        <button class="btn mini" data-rc="-1">−</button><b class="rcVal">5</b><button class="btn mini" data-rc="1">+</button>
+      </div>
+      <button class="btn big gold" id="startHost" disabled>🎬 Show Shuru! (2+ players)</button>
+      <button class="btn ghost small" data-go="leave">← Band karo</button>
+    </section>
+
+    <section id="pJoin" class="panel">
+      <h2>🔗 Party Join</h2>
+      <label class="lbl">Aapka naam</label>
+      <input id="joinName" maxlength="12" placeholder="Player">
+      <div class="info">Same Wi-Fi / hotspot pe hosts dhoondh rahe hain…</div>
+      <div id="hostList" class="lobby"></div>
+      <div class="manual">
+        <input id="joinIp" placeholder="Host IP (jaise 192.168.43.1)" inputmode="decimal">
+        <button class="btn blue" id="joinManual">Join</button>
+      </div>
+      <div id="joinStatus" class="info"></div>
+      <button class="btn ghost small" data-go="leave">← Wapas</button>
+    </section>
+
+    <section id="pWait" class="panel slim">
+      <div id="waitText">Host ke show shuru karne ka intezaar…</div>
+      <div class="lobby" id="clientLobby"></div>
+      <button class="btn ghost small" data-go="leave">← Party chhodo</button>
+    </section>
+
+    <!-- In-game panels -->
+    <section id="pTitle" class="panel slim floaty">
+      <div class="kicker" id="titleKicker">ROUND 1</div>
+      <div class="memeTitle" id="titleMeme">…</div>
+      <div class="sub" id="titleSub">Dhyan se suno! 👂</div>
+    </section>
+
+    <section id="pTurn" class="panel slim bottom">
+      <div class="kicker" id="turnKicker">AAPKI BAARI</div>
+      <div class="who" id="turnWho">Player</div>
+      <div class="memeSmall" id="turnMeme"></div>
+      <div id="turnControls">
+        <button class="btn ghost" id="replayMeme">🔁 Meme phir suno</button>
+        <button class="btn big red" id="readyBtn">🎤 Ready!</button>
+      </div>
+      <div id="recBox" class="hidden">
+        <div id="countdown">3</div>
+        <div id="recUi" class="hidden">
+          <div class="recdot">● REC</div>
+          <div class="meter"><i id="levelBar"></i></div>
+          <div class="progress"><i id="recProg"></i></div>
+          <button class="btn red" id="stopBtn">✋ Ho gaya</button>
+        </div>
+      </div>
+      <div id="judging" class="hidden">🧑‍⚖️ Judges soch rahe hain…</div>
+    </section>
+
+    <section id="pWatch" class="panel slim bottom">
+      <div class="kicker">MIC PE HAI</div>
+      <div class="who" id="watchWho">Player</div>
+      <div class="sub" id="watchSub">nakal ki taiyaari kar raha hai… 🎤</div>
+    </section>
+
+    <section id="pScore" class="panel slim bottom">
+      <div class="kicker" id="scoreWho">Player</div>
+      <div id="bigScore">0<small>%</small></div>
+      <div id="verdict">…</div>
+      <div class="parts" id="parts"></div>
+      <div id="pointsLine"></div>
+    </section>
+
+    <section id="pBoard" class="panel">
+      <h2 id="boardTitle">Scoreboard</h2>
+      <div id="board"></div>
+      <div class="sub" id="boardSub"></div>
+    </section>
+
+    <section id="pFinal" class="panel">
+      <div class="kicker">🏆 SHOW KHATAM 🏆</div>
+      <div id="podium"></div>
+      <div id="finalList"></div>
+      <button class="btn big gold" id="againBtn">🔁 Phir se khelo</button>
+      <button class="btn ghost small" data-go="leave">🏠 Home</button>
+    </section>
+
+    <section id="pAlert" class="panel slim">
+      <div id="alertText"></div>
+      <div class="row2"><button class="btn ghost" id="alertNo">Nahi</button><button class="btn gold" id="alertYes">Haan</button></div>
+    </section>
+  </div>
+
+  <div id="toast"></div>
+</div>
+<script src="scorer.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
