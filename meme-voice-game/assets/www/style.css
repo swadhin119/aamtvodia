@@ -307,3 +307,10 @@ input:focus { border-color: #ffd84d; }
 .chip.incall::before, .pl.incall::after { content: "📞"; font-size: 11px; }
 .pl.incall::after { margin-left: 6px; }
 .chip.speaking, .pl.speaking { box-shadow: 0 0 0 3px #5dff8f, 0 0 16px #5dff8f; }
+#callBar { position: absolute; left: 50%; top: 4px; transform: translateX(-50%); z-index: 76; display: none; flex-wrap: wrap; justify-content: center;
+  gap: 5px; align-items: center; max-width: 94%; padding: 5px 10px; border-radius: 16px; background: rgba(10,60,30,.88); border: 2px solid #5dff8f;
+  font-size: 12px; font-weight: 800; pointer-events: none; }
+#callBar.on { display: flex; }
+#callBar b { color: #8fffb0; margin-right: 4px; }
+#callBar .cm { padding: 2px 8px; border-radius: 10px; background: rgba(255,255,255,.1); border: 2px solid transparent; transition: box-shadow .15s; }
+#callBar .cm.talk { border-color: var(--pc); box-shadow: 0 0 10px var(--pc); }

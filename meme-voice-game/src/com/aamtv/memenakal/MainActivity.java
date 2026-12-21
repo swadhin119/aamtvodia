@@ -185,6 +185,37 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** Voice-call audio routing: communication mode (hardware echo cancel) + loudspeaker. */
+        @JavascriptInterface
+        public void callAudio(final boolean on) {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    try {
+                        android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+                        if (am == null) return;
+                        if (on) {
+                            am.setMode(android.media.AudioManager.MODE_IN_COMMUNICATION);
+                            boolean headset = false;
+                            if (Build.VERSION.SDK_INT >= 23) {
+                                for (android.media.AudioDeviceInfo d : am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)) {
+                                    int t = d.getType();
+                                    if (t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                                            || t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                                            || (Build.VERSION.SDK_INT >= 26 && t == android.media.AudioDeviceInfo.TYPE_USB_HEADSET)) headset = true;
+                                }
+                            }
+                            am.setSpeakerphoneOn(!headset);
+                            setVolumeControlStream(android.media.AudioManager.STREAM_VOICE_CALL);
+                        } else {
+                            am.setSpeakerphoneOn(false);
+                            am.setMode(android.media.AudioManager.MODE_NORMAL);
+                            setVolumeControlStream(android.media.AudioManager.USE_DEFAULT_STREAM_TYPE);
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            });
+        }
+
         @JavascriptInterface
         public void vibrate(int ms) {
             try {

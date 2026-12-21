@@ -563,8 +563,116 @@
   })();
   window.ADPCM = ADPCM;
 
+  // ---------------- direct phone-to-phone voice (WebRTC, Opus + echo cancel), like a normal call app
+  const Rtc = {
+    pcs: {}, stream: null, failed: {}, enabled: !!window.RTCPeerConnection,
+    ice: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }, { urls: 'stun:stun.cloudflare.com:3478' }],
+    me() { return Live.myPid(); },
+    signal(to, d) {
+      if (!Live.isParty()) return;
+      const m = JSON.stringify({ t: 'rtc', from: this.me(), to, d });
+      if (G.mode === 'host') NET.sendTo(to, m); else NET.send(m);
+    },
+    setStream(s) {
+      this.stream = s;
+      for (const pid of Object.keys(this.pcs)) {
+        const st = this.pcs[pid], tr = s && s.getAudioTracks()[0];
+        if (st.sender && tr) st.sender.replaceTrack(tr).catch(() => {});
+        else if (!st.sender && tr) { st.sender = st.pc.addTrack(tr, s); }
+      }
+    },
+    // the lower id makes the offer, so two phones never both offer
+    ensure(pid) {
+      if (!this.enabled || !Call.on || pid === this.me() || !Call.members[pid]) return;
+      if (this.pcs[pid] || Date.now() - (this.failed[pid] || 0) < 15000) return;
+      if (this.me() < pid) this.create(pid, true);
+    },
+    create(pid, offer) {
+      let pc;
+      try { pc = new RTCPeerConnection({ iceServers: this.ice }); } catch (e) { this.enabled = false; return null; }
+      const st = this.pcs[pid] = { pc, sender: null, audio: null, an: null, cand: [], ok: false, t0: Date.now() };
+      const tr = this.stream && this.stream.getAudioTracks()[0];
+      if (tr) st.sender = pc.addTrack(tr, this.stream); else pc.addTransceiver('audio', { direction: 'recvonly' });
+      pc.onicecandidate = e => { if (e.candidate) this.signal(pid, { k: 'ice', c: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate }); };
+      pc.ontrack = e => {
+        const s = e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]);
+        if (!st.audio) { st.audio = document.createElement('audio'); st.audio.autoplay = true; st.audio.setAttribute('playsinline', ''); document.body.appendChild(st.audio); }
+        st.audio.srcObject = s; st.audio.volume = 1; st.audio.muted = !!G.recording;
+        const p = st.audio.play(); if (p && p.catch) p.catch(() => {});
+        try { const c = AC(), src = c.createMediaStreamSource(s), an = c.createAnalyser(); an.fftSize = 512; src.connect(an); st.an = an; st.buf = new Float32Array(512); } catch (x) {}
+        this.watch();
+      };
+      const upd = () => {
+        const s = pc.connectionState || pc.iceConnectionState;
+        st.ok = s === 'connected' || s === 'completed';
+        if (s === 'failed') { this.failed[pid] = Date.now(); this.close(pid); setTimeout(() => this.ensure(pid), 16000); }
+        Call.renderBar();
+      };
+      pc.onconnectionstatechange = upd; pc.oniceconnectionstatechange = upd;
+      // nothing after 12 s -> give up on direct, the relay keeps carrying the voice
+      st.to = setTimeout(() => { if (!st.ok && this.pcs[pid] === st) { this.failed[pid] = Date.now(); this.close(pid); } }, 12000);
+      if (offer) pc.createOffer().then(o => pc.setLocalDescription(o)).then(() => this.signal(pid, { k: 'offer', sdp: pc.localDescription.sdp })).catch(() => this.close(pid));
+      Call.renderBar();
+      return st;
+    },
+    async onSignal(from, d) {
+      if (!d) return;
+      if (d.k === 'no') { this.failed[from] = Date.now() + 1e9; this.close(from, true); return; }
+      if (!this.enabled) { if (d.k === 'offer') this.signal(from, { k: 'no' }); return; }
+      try {
+        if (d.k === 'offer') {
+          if (!Call.on) return;
+          if (this.pcs[from]) this.close(from, true);
+          const st = this.create(from, false); if (!st) return;
+          await st.pc.setRemoteDescription({ type: 'offer', sdp: d.sdp });
+          await st.pc.setLocalDescription(await st.pc.createAnswer());
+          this.signal(from, { k: 'answer', sdp: st.pc.localDescription.sdp });
+          this.flushCand(st);
+        } else if (d.k === 'answer') {
+          const st = this.pcs[from]; if (!st) return;
+          await st.pc.setRemoteDescription({ type: 'answer', sdp: d.sdp });
+          this.flushCand(st);
+        } else if (d.k === 'ice') {
+          const st = this.pcs[from]; if (!st) return;
+          if (st.pc.remoteDescription) await st.pc.addIceCandidate(d.c).catch(() => {}); else st.cand.push(d.c);
+        } else if (d.k === 'bye') this.close(from, true);
+      } catch (e) { console.warn('rtc', e); }
+    },
+    flushCand(st) { const c = st.cand; st.cand = []; c.forEach(x => st.pc.addIceCandidate(x).catch(() => {})); },
+    close(pid, quiet) {
+      const st = this.pcs[pid]; if (!st) return;
+      delete this.pcs[pid]; clearTimeout(st.to);
+      if (!quiet) this.signal(pid, { k: 'bye' });
+      try { st.pc.close(); } catch (e) {}
+      if (st.audio) { st.audio.srcObject = null; st.audio.remove(); }
+      Call.renderBar();
+    },
+    closeAll() { Object.keys(this.pcs).forEach(p => this.close(p)); this.failed = {}; },
+    connected(pid) { const s = this.pcs[pid]; return !!(s && s.ok); },
+    // everyone else in the call reachable directly? then the relay can stay quiet
+    allDirect() { return Object.keys(Call.members).every(p => p === this.me() || this.connected(p)); },
+    muteRemote(m) { for (const p in this.pcs) if (this.pcs[p].audio) this.pcs[p].audio.muted = m; },
+    sendEnabled(on) { const t = this.stream && this.stream.getAudioTracks()[0]; if (t) t.enabled = on; },
+    // speaking rings for direct audio
+    watch() {
+      if (this.watchT) return;
+      this.watchT = setInterval(() => {
+        let any = false;
+        for (const pid in this.pcs) {
+          const st = this.pcs[pid]; if (!st.an) continue; any = true;
+          st.an.getFloatTimeDomainData(st.buf);
+          let s = 0; for (let i = 0; i < st.buf.length; i++) s += st.buf[i] * st.buf[i];
+          const rms = Math.sqrt(s / st.buf.length);
+          if (rms > 0.01 && st.ok) Call.speaking(pid, rms);
+        }
+        if (!any) { clearInterval(this.watchT); this.watchT = null; }
+      }, 150);
+    }
+  };
+  window.Rtc = Rtc;
+
   const Live = {
-    seq: 0, timer: null, players: {}, kind: '', hold: false, lastRemote: 0, hang: 0,
+    seq: 0, timer: null, players: {}, kind: '', hold: false, lastRemote: 0, hang: 0, floor: 0.01,
     // PCM16 16k base64 -> {pcm8: Int16Array at 8 kHz, rms}
     down(b64) {
       const u = b64ToAb(b64), v = new DataView(u), n = (u.byteLength >> 2), out = new Int16Array(n);
@@ -587,21 +695,26 @@
       const { pcm, rms } = this.down(d);
       if (this.kind === 'call') {
         Call.level = rms;
-        if (this.hold || Call.muted) return;                                   // game audio playing / muted
-        // voice activity gate; stricter while others' voices play from the speaker (echo)
-        const echo = Date.now() - this.lastRemote < 400;
-        const thr = echo ? 0.05 : 0.012;
-        if (rms > thr) this.hang = Date.now() + 500;
+        const silent = this.hold || Call.muted;
+        Rtc.sendEnabled(!silent);
+        if (silent) return;                                                    // game audio playing / muted
+        // adaptive voice gate: follows the room's background noise, so normal speech always opens it
+        this.floor = rms < this.floor ? this.floor * 0.7 + rms * 0.3 : this.floor * 0.985 + rms * 0.015;
+        let thr = Math.max(0.004, Math.min(0.03, this.floor * 2.5));
+        // the phone's own mic (no browser echo canceller) hears the loudspeaker: a bit stricter then
+        if (Call.engine === 'native' && Date.now() - this.lastRemote < 300) thr = Math.max(thr, 0.025);
+        if (rms > thr) { this.hang = Date.now() + 700; Call.meSpeaking(); }
         if (Date.now() > this.hang) return;
+        if (Rtc.allDirect()) return;                                           // everyone hears me directly
       }
       const msg = JSON.stringify({ t: 'live', pid: this.myPid(), s: this.seq++, c: 'a', a: abToB64(ADPCM.encode(pcm).buffer), k: this.kind });
       if (G.mode === 'host') NET.broadcast(msg); else NET.send(msg);
-      if (this.kind === 'call') Call.meSpeaking();
     },
     end() { if (this.timer) { clearInterval(this.timer); this.timer = null; if (this.kind !== 'call') this.flush(); } this.kind = ''; },
     // play someone else's chunk
     play(msg) {
       if (msg.pid === this.myPid() || G.recording) return;   // never play into my own recording
+      if (msg.k === 'call' && (!Call.on || Rtc.connected(msg.pid))) return;   // not in call / already heard directly
       const c = AC(); unlockAudio();
       const bytes = Uint8Array.from(atob(msg.a), ch => ch.charCodeAt(0));
       if (bytes.length < 4) return;
@@ -610,11 +723,18 @@
       else { d = new Float32Array(bytes.length); for (let i = 0; i < bytes.length; i++) d[i] = Scorer.MU[bytes[i]]; }
       const n = d.length, buf = c.createBuffer(1, n, 8000);
       buf.getChannelData(0).set(d);
-      const st = this.players[msg.pid] || (this.players[msg.pid] = { next: 0, gain: null });
-      if (!st.gain) { st.gain = c.createGain(); st.gain.connect(c.destination); }
-      st.gain.gain.value = msg.k === 'call' ? Call.volume : 1.8;
+      const st = this.players[msg.pid] || (this.players[msg.pid] = { next: 0, gain: null, g: 3 });
+      if (!st.gain) {
+        st.gain = c.createGain(); const lim = c.createDynamicsCompressor();
+        lim.threshold.value = -10; lim.knee.value = 6; lim.ratio.value = 12; lim.attack.value = 0.003; lim.release.value = 0.15;
+        st.gain.connect(lim).connect(c.destination);
+      }
+      // auto volume: quiet phones are boosted so every voice comes out clear
+      let pr = 0; for (let i = 0; i < d.length; i += 2) pr += d[i] * d[i]; pr = Math.sqrt(pr / Math.max(1, d.length / 2));
+      if (pr > 0.004) { const want = Math.max(1.5, Math.min(12, 0.16 / pr)); st.g = st.g * 0.7 + want * 0.3; }
+      st.gain.gain.value = msg.k === 'call' ? st.g * Call.volume : 1.8;
       const now = c.currentTime;
-      if (st.next < now + 0.04 || st.next > now + 1.2) st.next = now + 0.25; // jitter buffer
+      if (st.next < now + 0.03 || st.next > now + 0.9) st.next = now + 0.18; // jitter buffer
       const src = c.createBufferSource();
       src.buffer = buf; src.connect(st.gain);
       src.start(st.next); st.next += buf.duration;
@@ -633,18 +753,20 @@
 
   // ---------------- group voice call (everyone in the party can talk)
   const Call = {
-    on: false, paused: false, muted: false, level: 0, volume: 2.2, members: {}, talkers: {}, checkT: null,
+    on: false, paused: false, muted: false, level: 0, volume: 1, members: {}, talkers: {}, checkT: null,
     send(o) { if (!Live.isParty()) return; const m = JSON.stringify(Object.assign({ t: 'callst', pid: Live.myPid() }, o)); if (G.mode === 'host') NET.broadcast(m); else NET.send(m); },
     async openMic() {
       // the WebView mic gets the browser's echo canceller (it knows what the page is playing);
       // the native one uses the phone's VOICE_COMMUNICATION echo canceller
-      const pref = localStorage.getItem('mnCallEngine') || (native ? 'web' : 'web');
+      // the web engine also feeds the direct (WebRTC) call, so it is tried first
+      const pref = localStorage.getItem('mnCallEngine') || 'web';
       const order = native ? [pref, pref === 'web' ? 'native' : 'web'] : ['web'];
       for (const e of order) {
-        if (await Mic.startWith(e, true)) { this.engine = e; return true; }
+        if (await Mic.startWith(e, true)) { this.engine = e; Rtc.setStream(e === 'web' ? WebRec.stream : null); this.audioMode(true); return true; }
       }
       return false;
     },
+    audioMode(on) { try { if (native && App.callAudio) App.callAudio(on); } catch (e) {} },
     async start() {
       if (this.on || !Live.isParty()) return;
       unlockAudio();
@@ -655,8 +777,9 @@
       this.members[Live.myPid()] = true;
       Live.begin('call');
       this.send({ on: 1 });
+      Object.keys(this.members).forEach(p => Rtc.ensure(p));
       SFX.callOn();
-      toast('📞 Call ON — sab aapko sun sakte hain. 🎧 Earphone lagao to echo nahi hoga', 3500);
+      toast('📞 Call ON — ab sab ek dusre se baat kar sakte hain', 3000);
       this.watchSilent();
       this.render();
     },
@@ -669,7 +792,7 @@
         if (Mic.peak() > 0.0005) { localStorage.setItem('mnCallEngine', this.engine); return; }
         Live.end(); Mic.stop();
         const other = this.engine === 'web' ? 'native' : 'web';
-        if (await Mic.startWith(other, true)) { this.engine = other; localStorage.setItem('mnCallEngine', other); toast('🔧 Call ke liye dusra mic tarika laga diya'); }
+        if (await Mic.startWith(other, true)) { this.engine = other; Rtc.setStream(other === 'web' ? WebRec.stream : null); localStorage.setItem('mnCallEngine', other); toast('🔧 Call ke liye dusra mic tarika laga diya'); }
         else if (!(await this.openMic())) { this.stop(); toast(micErrorText(Mic.error()), 5000); return; }
         Live.begin('call');
       }, 4000);
@@ -679,6 +802,7 @@
       clearTimeout(this.checkT);
       Live.end(); if (Mic.busy && !G.recording) Mic.stop();
       this.on = false; this.paused = false;
+      Rtc.closeAll(); Rtc.stream = null; this.audioMode(false);
       delete this.members[Live.myPid()];
       this.send({ on: 0 });
       SFX.callOff();
@@ -687,11 +811,19 @@
     toggle() { this.on ? this.stop() : this.start(); },
     toggleMute() { this.muted = !this.muted; this.render(); toast(this.muted ? '🔇 Aapka mic mute' : '🎙 Mic on'); },
     // my recording turn / mic test: release the mic, then take it back
-    pause() { if (!this.on || this.paused) return; this.paused = true; clearTimeout(this.checkT); Live.end(); if (Mic.busy) Mic.stop(); this.render(); },
+    pause() {
+      if (!this.on || this.paused) return;
+      this.paused = true; clearTimeout(this.checkT); Live.end();
+      Rtc.muteRemote(true); Rtc.sendEnabled(false);
+      if (Mic.busy) Mic.stop();
+      this.audioMode(false); this.render();
+    },
     async resume() {
       if (!this.on || !this.paused) return;
       this.paused = false;
-      if (await this.openMic()) { Live.begin('call'); this.watchSilent(); } else { this.on = false; this.send({ on: 0 }); }
+      Rtc.muteRemote(false);
+      if (await this.openMic()) { Live.begin('call'); this.watchSilent(); Object.keys(this.members).forEach(p => Rtc.ensure(p)); }
+      else { this.on = false; Rtc.closeAll(); this.send({ on: 0 }); }
       this.render();
     },
     meSpeaking() { this.speaking(Live.myPid(), this.level); },
@@ -710,14 +842,16 @@
       if (names.length) { b.textContent = '🗣 ' + names.join(', ') + (names.length > 1 ? ' bol rahe hain' : ' bol raha hai…'); b.classList.add('on'); }
       else b.classList.remove('on');
       $$('.chip, .pl').forEach(el => el.classList.toggle('speaking', !!(el.dataset.pid && this.talkers[el.dataset.pid])));
+      $$('#callBar .cm').forEach(el => el.classList.toggle('talk', !!this.talkers[el.dataset.cpid]));
     },
     onStatus(msg) {
       if (msg.on) this.members[msg.pid] = true; else delete this.members[msg.pid];
+      if (msg.on) Rtc.ensure(msg.pid); else Rtc.close(msg.pid, true);
       const p = playerById(msg.pid);
       if (p && msg.pid !== Live.myPid() && !msg.quiet) { toast(msg.on ? `📞 ${p.name} call mein aaya` : `📴 ${p.name} ne call chhodi`, 1800); SFX.blip(); }
       this.render();
     },
-    reset() { this.stop(); this.members = {}; this.talkers = {}; this.render(); },
+    reset() { this.stop(); Rtc.closeAll(); this.members = {}; this.talkers = {}; this.render(); },
     render() {
       const btn = $('#callBtn'), party = Live.isParty() && (G.mode === 'host' || G.myId);
       btn.classList.toggle('hidden', !party);
@@ -729,6 +863,21 @@
       $('#callMute').textContent = this.muted ? '🔇' : '🎙';
       $('#pttBtn').classList.toggle('hidden', !party || this.on);
       $$('[data-pid]').forEach(el => el.classList.toggle('incall', !!this.members[el.dataset.pid]));
+      this.renderBar();
+    },
+    // WhatsApp-style call bar: who is in the call, who is talking, and how they are connected
+    renderBar() {
+      const bar = $('#callBar'); if (!bar) return;
+      if (!this.on) { bar.classList.remove('on'); bar.innerHTML = ''; return; }
+      const me = Live.myPid();
+      const ids = Object.keys(this.members);
+      bar.innerHTML = `<b>📞 ${this.paused ? 'Call ruki (aapki baari)' : 'Call chalu'}</b>` + ids.map(pid => {
+        const p = playerById(pid), name = pid === me ? 'Aap' : (p ? p.name : '?');
+        const how = pid === me ? (this.muted ? '🔇' : '🎙') : Rtc.connected(pid) ? '🔗' : Rtc.pcs[pid] ? '⏳' : '☁️';
+        const col = p ? COLORS[p.cidx % COLORS.length][0] : '#fff';
+        return `<span class="cm${this.talkers[pid] ? ' talk' : ''}" data-cpid="${pid}" style="--pc:${col}">${how} ${esc(name)}</span>`;
+      }).join('');
+      bar.classList.add('on');
     }
   };
   window.Call = Call;
@@ -1221,6 +1370,12 @@
   // ------------------------------------------------------------------ network glue
   window.NetIn = function (from, raw) {
     let msg; try { msg = JSON.parse(raw); } catch (e) { return; }
+    if (msg.t === 'rtc') {                          // call setup between two phones (host passes it on)
+      if (G.mode === 'host') { if (msg.from !== from) return; if (msg.to !== 'host') { NET.sendTo(msg.to, raw); return; } }
+      else if (msg.to !== G.myId) return;
+      Rtc.onSignal(msg.from, msg.d);
+      return;
+    }
     if (msg.t === 'live' || msg.t === 'callst') {  // real-time voice: never queued
       if (G.mode === 'host') { if (msg.pid !== from) return; NET.broadcast(raw); }
       if (msg.t === 'live') Live.play(msg); else Call.onStatus(msg);
@@ -1246,7 +1401,7 @@
     }
   };
   window.NetEvent = function (type, data) {
-    if (type === 'peerLeft') { delete Call.members[data]; Call.render(); }
+    if (type === 'peerLeft') { delete Call.members[data]; Rtc.close(data, true); Call.render(); }
     if (type === 'peerLeft' && G.mode === 'host') {
       const p = playerById(data);
       if (!p) return;

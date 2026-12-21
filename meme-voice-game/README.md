@@ -14,6 +14,21 @@ game scores how close the imitation is (dialogue, tone, rhythm, timing). Score b
   8084/8884/8081). Messages are AES-GCM encrypted with a key derived from the room code, and the topic is a hash
   of the code, so others on the public relay cannot find or read a room. Audio is sent as 8-bit mu-law WAV.
 
+## v1.4
+- 📞 The call now works like a normal phone call: players connect directly with WebRTC (Opus codec,
+  echo cancellation, low delay). Signaling goes over the existing Wi-Fi/online channel, with the host passing
+  messages on.
+- If a direct link can't be made within 12 s, or a phone doesn't support WebRTC, that player's voice
+  falls back to the relay. The relay now has:
+  - an adaptive voice gate that follows background noise, so normal speech is no longer cut off;
+  - receiver-side auto volume with a limiter;
+  - a smaller jitter buffer.
+  The relay sends nothing while everyone is directly connected.
+- Android puts audio in communication mode with the loudspeaker on during a call (unless a headset is
+  connected). Remote voices are muted while you record your turn.
+- A call bar at the top shows who is in the call, who is speaking, and each player's connection:
+  🔗 direct, ☁️ relay, ⏳ connecting.
+
 ## v1.3
 - 📞 Group voice call for all players (Wi-Fi party or online): open mic with voice-activity gating,
   IMA ADPCM 8 kHz (~32 kbit/s per speaker), echo handling (browser AEC on the WebView mic, Android
