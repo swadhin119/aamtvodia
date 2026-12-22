@@ -133,6 +133,29 @@ async function withModelRecovery(apiKey, model, kind, fn) {
   }
 }
 
+// ---------- Friendly errors ----------
+const isQuota = (e) => e.status === 429 || /quota|RESOURCE_EXHAUSTED|rate limit/i.test(e.message);
+const isQuotaZero = (e) => isQuota(e) && /limit:\s*0\b/.test(e.message);
+
+function friendlyError(e) {
+  if (!isQuota(e)) return e;
+  const model = (e.message.match(/model:\s*([\w.-]*\w)/) || [])[1];
+  const w = e.message.match(/retry in\s*(?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?/i);
+  const wait = w && (w[1] || w[2] || w[3])
+    ? [w[1] && `${w[1]} ghante`, w[2] && `${w[2]} minute`, !w[1] && w[3] && `${Math.ceil(+w[3])} second`].filter(Boolean).join(' ')
+    : null;
+  const msg = isQuotaZero(e)
+    ? `Free tier mein "${model || 'is model'}" ka quota 0 hai — iske liye Google AI Studio mein billing enable karni padegi. ` +
+      'Tab tak "AI Shape" ya "Offline" mode use karo.'
+    : `Gemini free quota abhi khatam ho gaya${model ? ` (${model})` : ''}.` +
+      (wait ? ` ${wait} baad dobara try karo.` : ' Thodi der baad try karo.') +
+      ' Limits: aistudio.google.com/rate-limit';
+  const out = new Error(msg);
+  out.status = e.status;
+  out.quota = true;
+  return out;
+}
+
 function imagePart(img) {
   return { inlineData: { mimeType: img.mimeType, data: img.data } };
 }
@@ -152,6 +175,39 @@ async function depthOnce(apiKey, model, img) {
   }
   const d = p.inlineData || p.inline_data;
   return { data: d.data, mimeType: d.mimeType || d.mime_type || 'image/png' };
+}
+
+// Free-tier fallback: a text/vision model returns a coarse depth grid as JSON
+// (image-output models have no free quota). The renderer upsamples it and adds
+// fine detail from the photo itself.
+function depthGridPrompt(cols, rows) {
+  return [
+    `Estimate a DEPTH MAP for this photo as a grid of exactly ${rows} rows and ${cols} columns.`,
+    'The grid covers the whole image, row 0 = top edge, column 0 = left edge.',
+    'Each value is an integer 0-100: 100 = closest to the camera, 0 = farthest background.',
+    'Follow the real 3D shape: rounded surfaces get smooth gradients, the main subject stands out,',
+    'empty background is 0. Think about the shape carefully, then output only the JSON.'
+  ].join('\n');
+}
+const GRID_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    depth: { type: 'ARRAY', items: { type: 'ARRAY', items: { type: 'INTEGER' } } }
+  },
+  required: ['depth']
+};
+function generateDepthGrid(apiKey, model, img, cols, rows) {
+  return withModelRecovery(apiKey, model, 'text', async (m) => {
+    const parts = await callGemini(apiKey, m, {
+      contents: [{ role: 'user', parts: [imagePart(img), { text: depthGridPrompt(cols, rows) }] }],
+      generationConfig: { responseMimeType: 'application/json', responseSchema: GRID_SCHEMA, temperature: 0.2 }
+    });
+    const text = parts.map((x) => x.text || '').join('');
+    let grid;
+    try { grid = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, '')).depth; } catch { grid = null; }
+    if (!Array.isArray(grid) || grid.length < 4) throw new Error('Depth grid parse nahi hua: ' + text.slice(0, 160));
+    return { grid };
+  });
 }
 
 function generateShape(apiKey, model, img) {
@@ -177,4 +233,4 @@ async function shapeOnce(apiKey, model, img) {
   return obj;
 }
 
-module.exports = { generateDepthMap, generateShape, detectModels, pickTextModel, pickImageModel };
+module.exports = { generateDepthMap, generateDepthGrid, generateShape, friendlyError, isQuota, detectModels, pickTextModel, pickImageModel };

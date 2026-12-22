@@ -1,6 +1,6 @@
 {
   "name": "photo-to-3d",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Photo se 3D model banane wala Windows app (Google Gemini API)",
   "main": "main.js",
   "scripts": {

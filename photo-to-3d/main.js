@@ -60,6 +60,7 @@ ipcMain.handle('config:set', (_e, { apiKey, textModel, imageModel }) => {
   const cfg = readConfig();
   if (textModel) cfg.textModel = textModel.trim();
   if (imageModel) cfg.imageModel = imageModel.trim();
+  delete cfg.imageBlockedUntil; // re-try the image model after settings are saved
   if (typeof apiKey === 'string' && apiKey.trim()) {
     delete cfg.apiKey; delete cfg.apiKeyEnc;
     if (safeStorage.isEncryptionAvailable()) {
@@ -79,10 +80,33 @@ function remember(field, { result, model }) {
   if (switched) { cfg[field] = model; writeConfig(cfg); }
   return { ...result, model, switched };
 }
-ipcMain.handle('gemini:depth', async (_e, img) =>
-  remember('imageModel', await gemini.generateDepthMap(getApiKey(), readConfig().imageModel, img)));
-ipcMain.handle('gemini:shape', async (_e, img) =>
-  remember('textModel', await gemini.generateShape(getApiKey(), readConfig().textModel, img)));
+// Turn API errors into short, actionable messages for the UI.
+const friendly = (fn) => async (...args) => {
+  try { return await fn(...args); } catch (e) { throw gemini.friendlyError(e); }
+};
+
+// Depth: try the image model; if it has no quota (free tier), fall back to a
+// depth grid from the free text model and skip the image model for 12h.
+ipcMain.handle('gemini:depth', friendly(async (_e, { img, cols, rows }) => {
+  const key = getApiKey();
+  const cfg = readConfig();
+  let reason = null;
+  if (!cfg.imageBlockedUntil || Date.now() > cfg.imageBlockedUntil) {
+    try {
+      return { kind: 'image', ...remember('imageModel', await gemini.generateDepthMap(key, cfg.imageModel, img)) };
+    } catch (e) {
+      if (!gemini.isQuota(e)) throw e;
+      const c = readConfig(); c.imageBlockedUntil = Date.now() + 12 * 3600e3; writeConfig(c);
+      reason = gemini.friendlyError(e).message;
+    }
+  } else {
+    reason = 'Image model ka free quota nahi hai';
+  }
+  const out = remember('textModel', await gemini.generateDepthGrid(key, readConfig().textModel, img, cols, rows));
+  return { kind: 'grid', reason, ...out };
+}));
+ipcMain.handle('gemini:shape', friendly(async (_e, img) =>
+  remember('textModel', await gemini.generateShape(getApiKey(), readConfig().textModel, img))));
 ipcMain.handle('gemini:models', () => gemini.detectModels(getApiKey()));
 
 ipcMain.handle('file:save', async (e, { defaultName, filters, data }) => {

@@ -4,7 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
-import { buildReliefGeometry, buildShapeGroup, estimateDepthLocally } from './mesh.js';
+import { buildReliefGeometry, buildShapeGroup, estimateDepthLocally, depthFromGrid } from './mesh.js';
 
 const $ = (s) => document.querySelector(s);
 const state = { mode: 'relief', photo: null, photoPayload: null, depth: null, shapeSpec: null, model: null, photoName: 'model' };
@@ -242,13 +242,20 @@ $('#generate').addEventListener('click', async () => {
 
     if (mode === 'relief') {
       busy(true, `Gemini (${cfg.imageModel}) depth map bana raha hai…`);
-      const res = await window.api.depthMap(state.photoPayload);
-      state.depth = await loadImage(`data:${res.mimeType};base64,${res.data}`);
+      const aspect = state.photo.width / state.photo.height;
+      const cols = aspect >= 1 ? 36 : Math.max(8, Math.round(36 * aspect));
+      const rows = aspect >= 1 ? Math.max(8, Math.round(36 / aspect)) : 36;
+      const res = await window.api.depthMap({ img: state.photoPayload, cols, rows });
+      state.depth = res.kind === 'grid'
+        ? depthFromGrid(res.grid, state.photo)
+        : await loadImage(`data:${res.mimeType};base64,${res.data}`);
       await showDepthPreview(state.depth);
       rebuildRelief();
-      toast(res.switched
-        ? `3D relief ready! (Purana model band tha — ab "${res.model}" use ho raha hai)`
-        : '3D relief ready! Sliders se adjust karo, phir export karo.', 'ok');
+      const switched = res.switched ? ` Model: "${res.model}".` : '';
+      toast(res.kind === 'grid'
+        ? `3D relief ready (free mode).${switched} Image model ka free quota nahi hai, isliye "${res.model}" se depth nikali — ` +
+          'billing enable karoge to aur detailed result milega.'
+        : `3D relief ready! Sliders se adjust karo, phir export karo.${switched}`, 'ok');
     } else {
       busy(true, `Gemini (${cfg.textModel}) object ko analyse kar raha hai…`);
       const spec = await window.api.shape(state.photoPayload);

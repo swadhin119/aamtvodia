@@ -182,3 +182,46 @@ export function buildShapeGroup(spec) {
   wrapper.add(group);
   return wrapper;
 }
+
+/**
+ * Turn a coarse depth grid (rows of 0-100 values from Gemini's free text model)
+ * into a smooth, full-size depth canvas, adding fine surface detail from the photo.
+ */
+export function depthFromGrid(grid, photo) {
+  const rows = grid.length;
+  const cols = Math.max(...grid.map((r) => (Array.isArray(r) ? r.length : 0)));
+  const small = document.createElement('canvas');
+  small.width = cols; small.height = rows;
+  const sctx = small.getContext('2d');
+  const sd = sctx.createImageData(cols, rows);
+  let max = 1;
+  for (const r of grid) for (const v of r || []) if (Number.isFinite(+v)) max = Math.max(max, +v);
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const raw = +(grid[y]?.[x] ?? grid[y]?.[grid[y].length - 1] ?? 0);
+      const v = Math.max(0, Math.min(1, (Number.isFinite(raw) ? raw : 0) / max));
+      const i = (y * cols + x) * 4;
+      sd.data[i] = sd.data[i + 1] = sd.data[i + 2] = v * 255;
+      sd.data[i + 3] = 255;
+    }
+  }
+  sctx.putImageData(sd, 0, 0);
+
+  const w = 320, h = Math.max(2, Math.round(320 * photo.height / photo.width));
+  const coarse = sampleLuminance(small, w, h, 8); // bilinear upscale + blur → smooth surface
+  const lum = sampleLuminance(photo, w, h, 0);
+  const lumBlur = sampleLuminance(photo, w, h, 4);
+  const out = document.createElement('canvas');
+  out.width = w; out.height = h;
+  const ctx = out.getContext('2d');
+  const od = ctx.createImageData(w, h);
+  for (let i = 0; i < w * h; i++) {
+    const c = coarse[i];
+    const detail = c > 0.04 ? (lum[i] - lumBlur[i]) * 0.35 : 0; // photo texture → surface relief
+    const v = Math.max(0, Math.min(1, c + detail));
+    od.data[i * 4] = od.data[i * 4 + 1] = od.data[i * 4 + 2] = v * 255;
+    od.data[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(od, 0, 0);
+  return out;
+}

@@ -24,6 +24,7 @@ const shape = {
   ]
 };
 let seen = [];
+let quotaMode = false;
 const LIST = ['gemini-2.5-flash', 'gemini-4-flash', 'gemini-4-flash-preview', 'gemini-4-flash-image', 'imagen-5', 'gemini-embedding-2']
   .map((n) => ({ name: 'models/' + n, supportedGenerationMethods: ['generateContent'] }));
 const fail = (res, msg) => { res.statusCode = 404; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ error: { code: 404, message: msg } })); };
@@ -33,6 +34,16 @@ const server = http.createServer((req, res) => {
   req.on('end', () => {
     if (req.method === 'GET') { res.setHeader('Content-Type', 'application/json'); return res.end(JSON.stringify({ models: LIST })); }
     seen.push({ url: req.url, key: req.headers['x-goog-api-key'], body: JSON.parse(body) });
+    const quotaErr = (model, limit) => { res.statusCode = 429; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ error: { code: 429, status: 'RESOURCE_EXHAUSTED', message:
+      `You exceeded your current quota. * Quota exceeded for metric: generate_content_free_tier_requests, limit: ${limit}, model: ${model}. Please retry in 13h32m37.875610233s.` } })); };
+    if (quotaMode && req.url.includes('image')) return quotaErr('gemini-4-flash-image', 0);
+    if (quotaMode === 'all') return quotaErr('gemini-4-flash', 20);
+    const parsed = JSON.parse(body);
+    if (parsed.generationConfig?.responseSchema?.properties?.depth) {
+      const g = []; for (let y = 0; y < 27; y++) { const r = []; for (let x = 0; x < 36; x++) { const dx = (x - 18) / 9, dy = (y - 14) / 9; r.push(Math.round(Math.max(0, 1 - dx * dx - dy * dy) * 100)); } g.push(r); }
+      res.setHeader('Content-Type', 'application/json');
+      return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ depth: g }) }] } }] }));
+    }
     // Simulate Google retiring the default models.
     if (req.url.includes('gemini-3.5-flash-lite:')) return fail(res, 'This model models/gemini-3.5-flash-lite is no longer available to new users. Please update your code to use models/gemini-4-flash for the latest features.');
     if (req.url.includes('gemini-3.1-flash-image:')) return fail(res, 'models/gemini-3.1-flash-image is not found for API version v1beta.');
@@ -121,9 +132,35 @@ const sizes = await page.evaluate(async () => {
   const stl = new STLExporter().parse(m, { binary: true });
   return { glb: glb.byteLength, stl: stl.byteLength };
 });
+// 5. Free tier: image model has quota 0 → depth grid from the text model
+quotaMode = true;
+await page.click('[data-mode=relief]');
+const before = seen.length;
+await page.click('#generate');
+await page.waitForFunction(() => document.querySelector('#busy').hidden && /free mode/.test(document.querySelector('#toast').textContent), null, { timeout: 15000 });
+assert(/Relief mesh/.test(await page.textContent('#stats')), 'free-tier relief built from depth grid: ' + await page.textContent('#stats'));
+const reqs = seen.slice(before).map((r) => r.url);
+assert(reqs.some((u) => u.includes('image')) && reqs.at(-1).includes('/gemini-4-flash:'), 'image quota 0 → fell back to text model grid');
+await page.waitForTimeout(400);
+await page.screenshot({ path: path.join(outDir, 'free-relief.png') });
+const before2 = seen.length;
+await page.click('#generate');
+await page.waitForFunction(() => document.querySelector('#busy').hidden);
+assert(seen.slice(before2).every((r) => !r.url.includes('image')), 'blocked image model is skipped next time');
+
+// 6. All quota used → friendly message with wait time
+quotaMode = 'all';
+await page.click('[data-mode=shape]');
+await page.click('#generate');
+await page.waitForFunction(() => /quota/.test(document.querySelector('#toast').textContent));
+const msg = await page.textContent('#toast');
+assert(/\(gemini-4-flash\)\. 13 ghante 32 minute baad/.test(msg) && !/generate_content_free_tier/.test(msg), 'friendly quota message: ' + msg);
+quotaMode = false;
+
 assert(sizes.glb > 1000 && sizes.stl > 1000, `exports work (glb ${sizes.glb}B, stl ${sizes.stl}B)`);
 
-assert(errors.length === 0, 'no renderer errors ' + (errors.length ? JSON.stringify(errors) : ''));
+const realErrors = errors.filter((e) => !/quota/.test(e));
+assert(realErrors.length === 0, 'no renderer errors ' + (realErrors.length ? JSON.stringify(realErrors) : ''));
 await app.close();
 server.close();
 console.log('All good. Screenshots in', outDir);

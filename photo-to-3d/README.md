@@ -22,8 +22,8 @@ GLB / OBJ / STL mein export karo (Blender, Windows 3D Viewer, Unity, 3D printing
 ### Option A — Ready-made .exe (GitHub Actions)
 1. GitHub repo → **Actions** → **Build Photo-to-3D (Windows)** → latest run.
 2. **PhotoTo3D-Windows** artifact download karo. Usme do files hain:
-   - `Photo to 3D Setup 1.0.1.exe` — installer (Start menu + desktop shortcut)
-   - `PhotoTo3D-Portable-1.0.1.exe` — bina install ke chalao
+   - `Photo to 3D Setup 1.0.2.exe` — installer (Start menu + desktop shortcut)
+   - `PhotoTo3D-Portable-1.0.2.exe` — bina install ke chalao
 3. Exe unsigned hai, isliye Windows SmartScreen aaye to **More info → Run anyway**.
 
 ### Option B — Source se chalao
@@ -55,6 +55,11 @@ Khud ka installer: `npm run dist:win` (Windows pe chalao) → `dist\` folder mei
 - Depth Relief front-facing hota hai (2.5D); peeche ka hissa photo mein nahi hai to
   model mein bhi nahi aayega. Full 360° ke liye AI Shape mode use karo.
 - Har Generate pe ek Gemini API call hoti hai (free tier limits apply).
+- **Free tier:** Google image-output models (jaise `gemini-*-flash-image`) ka free quota 0 hota hai.
+  Aisa hone par Depth Relief apne aap **free mode** mein chala jaata hai: free text model se depth
+  grid leta hai aur photo se detail add karta hai (12 ghante tak image model skip hota hai).
+  Image model wala detailed result chahiye to AI Studio mein billing enable karo, phir Settings save karo.
+- Quota khatam hone par app batata hai kitni der baad dobara try karna hai.
 
 ## Development
 ```
