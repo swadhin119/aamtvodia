@@ -575,12 +575,10 @@
     },
     setStream(s) {
       this.stream = s;
-      for (const pid of Object.keys(this.pcs)) {
-        const st = this.pcs[pid], tr = s && s.getAudioTracks()[0];
-        if (st.sender && tr) st.sender.replaceTrack(tr).catch(() => {});
-        else if (!st.sender && tr) { st.sender = st.pc.addTrack(tr, s); }
-      }
+      const tr = s ? s.getAudioTracks()[0] || null : null;
+      for (const pid of Object.keys(this.pcs)) { const st = this.pcs[pid]; if (st.sender) st.sender.replaceTrack(tr).catch(() => {}); }
     },
+    track() { return this.stream ? this.stream.getAudioTracks()[0] || null : null; },
     // the lower id makes the offer, so two phones never both offer
     ensure(pid) {
       if (!this.enabled || !Call.on || pid === this.me() || !Call.members[pid]) return;
@@ -591,13 +589,12 @@
       let pc;
       try { pc = new RTCPeerConnection({ iceServers: this.ice }); } catch (e) { this.enabled = false; return null; }
       const st = this.pcs[pid] = { pc, sender: null, audio: null, an: null, cand: [], ok: false, t0: Date.now() };
-      const tr = this.stream && this.stream.getAudioTracks()[0];
-      if (tr) st.sender = pc.addTrack(tr, this.stream); else pc.addTransceiver('audio', { direction: 'recvonly' });
+      if (offer) { st.sender = pc.addTransceiver('audio', { direction: 'sendrecv' }).sender; if (this.track()) st.sender.replaceTrack(this.track()).catch(() => {}); }
       pc.onicecandidate = e => { if (e.candidate) this.signal(pid, { k: 'ice', c: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate }); };
       pc.ontrack = e => {
         const s = e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]);
         if (!st.audio) { st.audio = document.createElement('audio'); st.audio.autoplay = true; st.audio.setAttribute('playsinline', ''); document.body.appendChild(st.audio); }
-        st.audio.srcObject = s; st.audio.volume = 1; st.audio.muted = !!G.recording;
+        st.audio.srcObject = s; st.audio.volume = 1; st.audio.muted = !!G.recording || Call.deaf;
         const p = st.audio.play(); if (p && p.catch) p.catch(() => {});
         try { const c = AC(), src = c.createMediaStreamSource(s), an = c.createAnalyser(); an.fftSize = 512; src.connect(an); st.an = an; st.buf = new Float32Array(512); } catch (x) {}
         this.watch();
@@ -625,6 +622,8 @@
           if (this.pcs[from]) this.close(from, true);
           const st = this.create(from, false); if (!st) return;
           await st.pc.setRemoteDescription({ type: 'offer', sdp: d.sdp });
+          const tc = st.pc.getTransceivers()[0];
+          if (tc) { tc.direction = 'sendrecv'; st.sender = tc.sender; if (this.track()) await tc.sender.replaceTrack(this.track()).catch(() => {}); }
           await st.pc.setLocalDescription(await st.pc.createAnswer());
           this.signal(from, { k: 'answer', sdp: st.pc.localDescription.sdp });
           this.flushCand(st);
@@ -714,7 +713,7 @@
     // play someone else's chunk
     play(msg) {
       if (msg.pid === this.myPid() || G.recording) return;   // never play into my own recording
-      if (msg.k === 'call' && (!Call.on || Rtc.connected(msg.pid))) return;   // not in call / already heard directly
+      if (msg.k === 'call' && (!Call.on || Call.deaf || Rtc.connected(msg.pid))) return;   // speaker off / already heard directly
       const c = AC(); unlockAudio();
       const bytes = Uint8Array.from(atob(msg.a), ch => ch.charCodeAt(0));
       if (bytes.length < 4) return;
@@ -751,13 +750,21 @@
     }
   };
 
-  // ---------------- group voice call (everyone in the party can talk)
+  // ---------------- party voice: everyone hears everyone automatically; one mic button to talk any time
   const Call = {
-    on: false, paused: false, muted: false, level: 0, volume: 1, members: {}, talkers: {}, checkT: null,
+    on: false, mic: false, wantMic: false, paused: false, deaf: false, muted: false, level: 0, volume: 1,
+    members: {}, mics: {}, talkers: {}, checkT: null, engine: '',
     send(o) { if (!Live.isParty()) return; const m = JSON.stringify(Object.assign({ t: 'callst', pid: Live.myPid() }, o)); if (G.mode === 'host') NET.broadcast(m); else NET.send(m); },
+    announce(quiet) { if (this.on) this.send({ on: 1, mic: this.mic ? 1 : 0, quiet: quiet ? 1 : 0 }); },
+    audioMode(on) { try { if (native && App.callAudio) App.callAudio(on); } catch (e) {} },
+    // join as a listener (no mic needed)
+    join() {
+      if (this.on || !Live.isParty()) return;
+      this.on = true; this.members[Live.myPid()] = true;
+      this.announce(true);
+      Object.keys(this.members).forEach(p => Rtc.ensure(p));
+    },
     async openMic() {
-      // the WebView mic gets the browser's echo canceller (it knows what the page is playing);
-      // the native one uses the phone's VOICE_COMMUNICATION echo canceller
       // the web engine also feeds the direct (WebRTC) call, so it is tried first
       const pref = localStorage.getItem('mnCallEngine') || 'web';
       const order = native ? [pref, pref === 'web' ? 'native' : 'web'] : ['web'];
@@ -766,65 +773,80 @@
       }
       return false;
     },
-    audioMode(on) { try { if (native && App.callAudio) App.callAudio(on); } catch (e) {} },
-    async start() {
-      if (this.on || !Live.isParty()) return;
-      unlockAudio();
-      if (!(await ensureMic())) return;
-      if (G.stopPtt) G.stopPtt();
-      if (!(await this.openMic())) { toast(micErrorText(Mic.error()), 5000); return; }
-      this.on = true; this.paused = false; this.muted = false;
-      this.members[Live.myPid()] = true;
-      Live.begin('call');
-      this.send({ on: 1 });
-      Object.keys(this.members).forEach(p => Rtc.ensure(p));
-      SFX.callOn();
-      toast('📞 Call ON — ab sab ek dusre se baat kar sakte hain', 3000);
-      this.watchSilent();
+    async micOn() {
+      if (this.mic) return true;
+      if (this.opening) return this.opening;
+      if (!Live.isParty()) return false;
+      this.join();
+      if (G.recording || this.paused) { this.wantMic = true; toast('🎤 Aapki baari ke baad mic chalu hoga'); this.render(); return false; }
+      this.opening = (async () => {
+        unlockAudio();
+        if (!(await ensureMic())) return false;
+        if (Mic.busy) Mic.stop();
+        if (!(await this.openMic())) { toast(micErrorText(Mic.error()), 5000); return false; }
+        this.mic = true; this.wantMic = true;
+        Live.begin('call');
+        this.announce();
+        SFX.callOn();
+        this.watchSilent();
+        return true;
+      })();
+      const ok = await this.opening; this.opening = null; this.render();
+      return ok;
+    },
+    micOff(keepWant) {
+      if (!keepWant) this.wantMic = false;
+      if (!this.mic) { this.render(); return; }
+      clearTimeout(this.checkT);
+      Live.end(); Rtc.setStream(null);
+      if (Mic.busy && !G.recording) Mic.stop();
+      this.mic = false; this.audioMode(false);
+      this.announce(keepWant);
+      if (!keepWant) SFX.callOff();
       this.render();
     },
-    // if this engine gives nothing for 4 s, switch to the other one once
+    toggleMic() { if (this.mic || (this.wantMic && this.paused)) this.micOff(); else this.micOn(); },
+    toggleDeaf() {
+      this.deaf = !this.deaf;
+      Rtc.muteRemote(this.deaf || !!G.recording);
+      toast(this.deaf ? '🔇 Dusron ki awaaz band' : '🔊 Dusron ki awaaz chalu');
+      this.render();
+    },
+    // if this mic engine gives nothing for 4 s, switch to the other one once
     watchSilent() {
       clearTimeout(this.checkT);
       if (!native) return;
       this.checkT = setTimeout(async () => {
-        if (!this.on || this.paused || G.recording) return;
+        if (!this.mic || this.paused || G.recording) return;
         if (Mic.peak() > 0.0005) { localStorage.setItem('mnCallEngine', this.engine); return; }
         Live.end(); Mic.stop();
         const other = this.engine === 'web' ? 'native' : 'web';
-        if (await Mic.startWith(other, true)) { this.engine = other; Rtc.setStream(other === 'web' ? WebRec.stream : null); localStorage.setItem('mnCallEngine', other); toast('🔧 Call ke liye dusra mic tarika laga diya'); }
-        else if (!(await this.openMic())) { this.stop(); toast(micErrorText(Mic.error()), 5000); return; }
+        if (await Mic.startWith(other, true)) { this.engine = other; Rtc.setStream(other === 'web' ? WebRec.stream : null); localStorage.setItem('mnCallEngine', other); toast('🔧 Dusra mic tarika laga diya'); }
+        else if (!(await this.openMic())) { this.micOff(); toast(micErrorText(Mic.error()), 5000); return; }
         Live.begin('call');
       }, 4000);
     },
-    stop() {
-      if (!this.on) return;
-      clearTimeout(this.checkT);
-      Live.end(); if (Mic.busy && !G.recording) Mic.stop();
-      this.on = false; this.paused = false;
-      Rtc.closeAll(); Rtc.stream = null; this.audioMode(false);
-      delete this.members[Live.myPid()];
-      this.send({ on: 0 });
-      SFX.callOff();
-      this.render();
-    },
-    toggle() { this.on ? this.stop() : this.start(); },
-    toggleMute() { this.muted = !this.muted; this.render(); toast(this.muted ? '🔇 Aapka mic mute' : '🎙 Mic on'); },
-    // my recording turn / mic test: release the mic, then take it back
+    // my recording turn / mic test: release the mic and mute others, then go back
     pause() {
-      if (!this.on || this.paused) return;
-      this.paused = true; clearTimeout(this.checkT); Live.end();
-      Rtc.muteRemote(true); Rtc.sendEnabled(false);
-      if (Mic.busy) Mic.stop();
-      this.audioMode(false); this.render();
+      if (this.paused) return;
+      this.paused = true;
+      Rtc.muteRemote(true);
+      if (this.mic) this.micOff(true);
+      this.render();
     },
     async resume() {
-      if (!this.on || !this.paused) return;
+      if (!this.paused) return;
       this.paused = false;
-      Rtc.muteRemote(false);
-      if (await this.openMic()) { Live.begin('call'); this.watchSilent(); Object.keys(this.members).forEach(p => Rtc.ensure(p)); }
-      else { this.on = false; Rtc.closeAll(); this.send({ on: 0 }); }
+      Rtc.muteRemote(this.deaf);
+      if (this.wantMic && Live.isParty()) await this.micOn();
       this.render();
+    },
+    leave() {
+      this.micOff();
+      Rtc.closeAll(); Rtc.stream = null;
+      if (this.on) this.send({ on: 0 });
+      this.on = false;
+      delete this.members[Live.myPid()];
     },
     meSpeaking() { this.speaking(Live.myPid(), this.level); },
     speaking(pid, rms) {
@@ -846,36 +868,41 @@
     },
     onStatus(msg) {
       if (msg.on) this.members[msg.pid] = true; else delete this.members[msg.pid];
+      const had = !!this.mics[msg.pid];
+      this.mics[msg.pid] = !!(msg.on && msg.mic);
       if (msg.on) Rtc.ensure(msg.pid); else Rtc.close(msg.pid, true);
       const p = playerById(msg.pid);
-      if (p && msg.pid !== Live.myPid() && !msg.quiet) { toast(msg.on ? `📞 ${p.name} call mein aaya` : `📴 ${p.name} ne call chhodi`, 1800); SFX.blip(); }
+      if (p && msg.pid !== Live.myPid() && !msg.quiet && !had && this.mics[msg.pid]) SFX.blip();
       this.render();
     },
-    reset() { this.stop(); Rtc.closeAll(); this.members = {}; this.talkers = {}; this.render(); },
+    reset() { this.leave(); this.members = {}; this.mics = {}; this.talkers = {}; this.paused = false; this.deaf = false; this.wantMic = false; this.render(); },
     render() {
-      const btn = $('#callBtn'), party = Live.isParty() && (G.mode === 'host' || G.myId);
+      const party = !!(Live.isParty() && (G.mode === 'host' || G.myId));
+      if (party && !this.on) this.join();
+      const btn = $('#callBtn');
       btn.classList.toggle('hidden', !party);
-      btn.classList.toggle('on', this.on);
-      btn.classList.toggle('paused', this.on && this.paused);
-      const n = Object.keys(this.members).length;
-      btn.querySelector('span').textContent = this.on ? (this.paused ? 'Ruki hai' : `Call ON • ${n}`) : (n ? `Call (${n})` : 'Call');
-      $('#callMute').classList.toggle('hidden', !(party && this.on));
-      $('#callMute').textContent = this.muted ? '🔇' : '🎙';
-      $('#pttBtn').classList.toggle('hidden', !party || this.on);
+      btn.classList.toggle('on', this.mic);
+      btn.classList.toggle('paused', !this.mic && this.wantMic && this.paused);
+      btn.querySelector('span').textContent = this.mic ? 'Mic ON' : (this.wantMic && this.paused ? 'Baari ke baad' : 'Bolo');
+      const spk = $('#callMute');
+      spk.classList.toggle('hidden', !party);
+      spk.textContent = this.deaf ? '🔇' : '🔊';
+      $('#pttBtn').classList.add('hidden');
       $$('[data-pid]').forEach(el => el.classList.toggle('incall', !!this.members[el.dataset.pid]));
       this.renderBar();
     },
-    // WhatsApp-style call bar: who is in the call, who is talking, and how they are connected
+    // call bar: who is here, whose mic is on, who is talking, and how each one is connected
     renderBar() {
       const bar = $('#callBar'); if (!bar) return;
-      if (!this.on) { bar.classList.remove('on'); bar.innerHTML = ''; return; }
+      if (!this.on || !Live.isParty()) { bar.classList.remove('on'); bar.innerHTML = ''; return; }
       const me = Live.myPid();
-      const ids = Object.keys(this.members);
-      bar.innerHTML = `<b>📞 ${this.paused ? 'Call ruki (aapki baari)' : 'Call chalu'}</b>` + ids.map(pid => {
+      const ids = (G.players || []).map(p => p.id).filter(id => this.members[id]);
+      bar.innerHTML = `<b>${this.paused ? '⏸' : '🔊'}</b>` + ids.map(pid => {
         const p = playerById(pid), name = pid === me ? 'Aap' : (p ? p.name : '?');
-        const how = pid === me ? (this.muted ? '🔇' : '🎙') : Rtc.connected(pid) ? '🔗' : Rtc.pcs[pid] ? '⏳' : '☁️';
+        const mic = (pid === me ? this.mic : this.mics[pid]) ? '🎙' : '🔇';
+        const how = pid === me ? '' : Rtc.connected(pid) ? '🔗' : Rtc.pcs[pid] ? '⏳' : '☁️';
         const col = p ? COLORS[p.cidx % COLORS.length][0] : '#fff';
-        return `<span class="cm${this.talkers[pid] ? ' talk' : ''}" data-cpid="${pid}" style="--pc:${col}">${how} ${esc(name)}</span>`;
+        return `<span class="cm${this.talkers[pid] ? ' talk' : ''}${(pid === me ? this.mic : this.mics[pid]) ? ' mic' : ''}" data-cpid="${esc(pid)}" style="--pc:${col}">${mic}${how} ${esc(name)}</span>`;
       }).join('');
       bar.classList.add('on');
     }
@@ -883,28 +910,28 @@
   window.Call = Call;
 
   function speakBubble(p, rms) { if (p) Call.speaking(p.id, rms); }
-  // push-to-talk voice chat in party modes
+  // the mic button: tap = mic on/off, hold = talk only while holding
   function setupPtt() {
-    const btn = $('#pttBtn');
-    let holding = false;
-    const down = async e => {
-      e.preventDefault();
-      if (holding || !Live.isParty() || Mic.busy || G.recording || Call.on) return;
-      if (!(await ensureMic())) return;
-      holding = true; btn.classList.add('on'); SFX.blip(); Music.duck(true);
-      if (!(await Mic.start())) { holding = false; btn.classList.remove('on'); toast(micErrorText(Mic.error()), 5000); return; }
-      Live.begin('ptt');
+    const btn = $('#callBtn');
+    let t0 = 0, wasOn = false, down = false;
+    btn.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation();
+      if (down) return;
+      down = true; t0 = Date.now(); wasOn = Call.mic || (Call.wantMic && Call.paused);
+      if (!wasOn) Call.micOn();
+    });
+    const up = async e => {
+      if (!down) return;
+      down = false;
+      const held = Date.now() - t0 > 600;
+      if (wasOn) { if (!held || e.type === 'pointerup') Call.micOff(); return; }
+      if (held) { if (Call.opening) await Call.opening; Call.micOff(); }   // push-to-talk released
     };
-    const up = () => {
-      if (!holding) return;
-      holding = false; btn.classList.remove('on');
-      Live.end(); Mic.stop(); SFX.blip(); Music.duck(false);
-    };
-    btn.addEventListener('pointerdown', down);
-    ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => btn.addEventListener(t, up));
-    G.stopPtt = up;
-    $('#callBtn').addEventListener('click', e => { e.stopPropagation(); Call.toggle(); });
-    $('#callMute').addEventListener('click', e => { e.stopPropagation(); Call.toggleMute(); });
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('click', e => e.stopPropagation());
+    G.stopPtt = () => {};
+    $('#callMute').addEventListener('click', e => { e.stopPropagation(); Call.toggleDeaf(); });
   }
   function pttVisible() { Call.render(); }
 
@@ -1308,7 +1335,7 @@
       }
       case 'lobby':
         G.players = msg.players; renderLobby(); Call.render();
-        if (Call.on) Call.send({ on: 1, quiet: 1 });
+        Call.announce(true);
         return;
       case 'welcome':
         G.myId = msg.id; pttVisible(); return;
@@ -1401,6 +1428,8 @@
     }
   };
   window.NetEvent = function (type, data) {
+    if (type === 'netReset') { $('#netBadge').classList.remove('on'); return; }
+    if (type === 'netWeak' || type === 'netOk') { $('#netBadge').classList.toggle('on', type === 'netWeak'); if (type === 'netOk' && G.mode !== 'home') toast('📶 Net wapas aa gaya', 1500); return; }
     if (type === 'peerLeft') { delete Call.members[data]; Rtc.close(data, true); Call.render(); }
     if (type === 'peerLeft' && G.mode === 'host') {
       const p = playerById(data);
@@ -1427,7 +1456,7 @@
   function hostLobbyChanged() {
     NET.broadcast(JSON.stringify({ t: 'lobby', players: G.players }));
     renderLobby();
-    if (Call.on) Call.send({ on: 1, quiet: 1 });
+    Call.announce(true);
   }
   function renderLobby() {
     const html = [0, 1, 2, 3].map(i => {

@@ -14,6 +14,23 @@ game scores how close the imitation is (dialogue, tone, rhythm, timing). Score b
   8084/8884/8081). Messages are AES-GCM encrypted with a key derived from the room code, and the topic is a hash
   of the code, so others on the public relay cannot find or read a room. Audio is sent as 8-bit mu-law WAV.
 
+## v1.6
+- Online mode is built for bad mobile networks:
+  - connects to all relay brokers at once, and each one reconnects in the background (half-open sockets
+    are detected);
+  - game messages are numbered, acknowledged, re-sent until they arrive, and delivered in order;
+  - live voice is best-effort;
+  - a player is dropped only after 60 s without contact, and a "Net kamzor" badge shows meanwhile;
+  - payloads are deflate-compressed before encryption.
+  Test: with 30% packet loss and a socket killed every 6 s, a 3-player, 2-round online game finished with
+  the same scores on every phone. A 25 s full outage on a client recovered without leaving the room.
+- One mic button for voice chat:
+  - everyone in a party hears everyone automatically (WebRTC listen-only links, no mic needed);
+  - tap 🎙 to turn your mic on or off, or hold it to talk only while held;
+  - 🔊 mutes other players;
+  - the call bar shows each player's mic state and connection.
+  If you turn your mic on during your own recording turn, it turns on after the turn.
+
 ## v1.5
 - 97 more memes from a second Drive folder (198 in total): 47 videos and 50 audio-only clips.
   Audio-only memes get a stage-screen card (title plus a moving waveform). They are added with

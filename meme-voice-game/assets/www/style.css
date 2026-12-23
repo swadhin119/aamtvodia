@@ -314,3 +314,10 @@ input:focus { border-color: #ffd84d; }
 #callBar b { color: #8fffb0; margin-right: 4px; }
 #callBar .cm { padding: 2px 8px; border-radius: 10px; background: rgba(255,255,255,.1); border: 2px solid transparent; transition: box-shadow .15s; }
 #callBar .cm.talk { border-color: var(--pc); box-shadow: 0 0 10px var(--pc); }
+#netBadge { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 90; padding: 6px 12px; border-radius: 14px;
+  background: rgba(120,60,0,.92); border: 2px solid #ffb84d; font-size: 12px; font-weight: 800; white-space: nowrap; display: none; pointer-events: none; }
+#netBadge.on { display: block; animation: blink 1.2s infinite; }
+@keyframes blink { 50% { opacity: .55 } }
+#callBar { font-size: 11px; padding: 3px 8px; gap: 4px; }
+#callBar .cm { padding: 1px 6px; opacity: .75; }
+#callBar .cm.mic { opacity: 1; background: rgba(93,255,143,.18); }
