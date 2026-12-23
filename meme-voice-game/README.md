@@ -14,6 +14,11 @@ game scores how close the imitation is (dialogue, tone, rhythm, timing). Score b
   8084/8884/8081). Messages are AES-GCM encrypted with a key derived from the room code, and the topic is a hash
   of the code, so others on the public relay cannot find or read a room. Audio is sent as 8-bit mu-law WAV.
 
+## v1.5
+- 97 more memes from a second Drive folder (198 in total): 47 videos and 50 audio-only clips.
+  Audio-only memes get a stage-screen card (title plus a moving waveform). They are added with
+  `tools/add_memes.py`, which keeps existing ids and skips duplicates.
+
 ## v1.4
 - 📞 The call now works like a normal phone call: players connect directly with WebRTC (Opus codec,
   echo cancellation, low delay). Signaling goes over the existing Wi-Fi/online channel, with the host passing
