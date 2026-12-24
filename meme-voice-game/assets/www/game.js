@@ -593,10 +593,17 @@
       pc.onicecandidate = e => { if (e.candidate) this.signal(pid, { k: 'ice', c: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate }); };
       pc.ontrack = e => {
         const s = e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]);
-        if (!st.audio) { st.audio = document.createElement('audio'); st.audio.autoplay = true; st.audio.setAttribute('playsinline', ''); document.body.appendChild(st.audio); }
-        st.audio.srcObject = s; st.audio.volume = 1; st.audio.muted = !!G.recording || Call.deaf;
+        // a (muted) media element keeps the remote stream flowing into WebAudio on Chrome/WebView
+        if (!st.audio) { st.audio = document.createElement('audio'); st.audio.autoplay = true; st.audio.muted = true; st.audio.setAttribute('playsinline', ''); document.body.appendChild(st.audio); }
+        st.audio.srcObject = s; st.audio.muted = true;
         const p = st.audio.play(); if (p && p.catch) p.catch(() => {});
-        try { const c = AC(), src = c.createMediaStreamSource(s), an = c.createAnalyser(); an.fftSize = 512; src.connect(an); st.an = an; st.buf = new Float32Array(512); } catch (x) {}
+        try {
+          const c = AC(); unlockAudio();
+          const src = c.createMediaStreamSource(s), an = c.createAnalyser(), gain = c.createGain();
+          an.fftSize = 512; gain.gain.value = 0;
+          src.connect(an); an.connect(gain); gain.connect(c.destination);
+          st.src = src; st.an = an; st.gain = gain; st.buf = new Float32Array(512);
+        } catch (x) { console.warn('rtc audio', x); }
         this.watch();
       };
       const upd = () => {
@@ -634,7 +641,8 @@
         } else if (d.k === 'ice') {
           const st = this.pcs[from]; if (!st) return;
           if (st.pc.remoteDescription) await st.pc.addIceCandidate(d.c).catch(() => {}); else st.cand.push(d.c);
-        } else if (d.k === 'bye') this.close(from, true);
+        } else if (d.k === 'hear') this.hears[from] = Date.now();
+        else if (d.k === 'bye') this.close(from, true);
       } catch (e) { console.warn('rtc', e); }
     },
     flushCand(st) { const c = st.cand; st.cand = []; c.forEach(x => st.pc.addIceCandidate(x).catch(() => {})); },
@@ -644,13 +652,31 @@
       if (!quiet) this.signal(pid, { k: 'bye' });
       try { st.pc.close(); } catch (e) {}
       if (st.audio) { st.audio.srcObject = null; st.audio.remove(); }
+      try { if (st.gain) st.gain.disconnect(); if (st.src) st.src.disconnect(); } catch (e) {}
+      delete this.hears[pid];
       Call.renderBar();
     },
-    closeAll() { Object.keys(this.pcs).forEach(p => this.close(p)); this.failed = {}; },
+    closeAll() { Object.keys(this.pcs).forEach(p => this.close(p)); this.failed = {}; this.hears = {}; },
     connected(pid) { const s = this.pcs[pid]; return !!(s && s.ok); },
-    // everyone else in the call reachable directly? then the relay can stay quiet
-    allDirect() { return Object.keys(Call.members).every(p => p === this.me() || this.connected(p)); },
-    muteRemote(m) { for (const p in this.pcs) if (this.pcs[p].audio) this.pcs[p].audio.muted = m; },
+    // I really hear this player directly: sound measured on the direct link and packets still coming
+    heard(pid) { const s = this.pcs[pid]; return !!(s && s.ok && s.verified); },
+    hears: {},
+    // the relay may stay quiet only if every other player told me they hear me directly, and I send audio
+    allDirect() {
+      if (!this.track()) return false;
+      const now = Date.now();
+      return Object.keys(Call.members).every(p => p === this.me() || (this.hears[p] && now - this.hears[p] < 5000));
+    },
+    muted: false,
+    muteRemote(m) { this.muted = m; this.gains(); },
+    gains() {
+      const c = window.__ac;
+      for (const pid in this.pcs) {
+        const st = this.pcs[pid]; if (!st.gain) continue;
+        const v = st.verified && st.ok && !this.muted && !Call.deaf ? 1.4 : 0;
+        try { st.gain.gain.setTargetAtTime(v, st.gain.context.currentTime, 0.03); } catch (e) { st.gain.gain.value = v; }
+      }
+    },
     sendEnabled(on) { const t = this.stream && this.stream.getAudioTracks()[0]; if (t) t.enabled = on; },
     // speaking rings for direct audio
     watch() {
@@ -662,10 +688,33 @@
           st.an.getFloatTimeDomainData(st.buf);
           let s = 0; for (let i = 0; i < st.buf.length; i++) s += st.buf[i] * st.buf[i];
           const rms = Math.sqrt(s / st.buf.length);
-          if (rms > 0.01 && st.ok) Call.speaking(pid, rms);
+          st.lvl = rms;
+          if (rms > 0.006 && st.ok && st.flow) { if (!st.verified) { st.verified = true; this.gains(); Call.renderBar(); } }
+          if (rms > 0.01 && st.ok && st.verified) Call.speaking(pid, rms);
         }
         if (!any) { clearInterval(this.watchT); this.watchT = null; }
       }, 150);
+      // packets still arriving? if not, stop trusting the direct link
+      this.statT = this.statT || setInterval(async () => {
+        const ids = Object.keys(this.pcs);
+        if (!ids.length) return;
+        for (const pid of ids) {
+          const st = this.pcs[pid]; if (!st) continue;
+          let pk = 0;
+          try { (await st.pc.getStats()).forEach(r => { if (r.type === 'inbound-rtp' && (r.kind === 'audio' || r.mediaType === 'audio')) pk += r.packetsReceived || 0; }); } catch (e) {}
+          st.flow = pk > (st.pk || 0); st.pk = pk; st.pkTotal = pk;
+          if ((!st.flow || !st.ok) && st.verified) { st.verified = false; this.gains(); Call.renderBar(); }
+          if (st.verified) this.signal(pid, { k: 'hear' });
+        }
+      }, 1000);
+    },
+    diag() {
+      const out = [];
+      for (const pid in this.pcs) {
+        const st = this.pcs[pid], p = playerById(pid);
+        out.push(`${p ? p.name : pid}: ${st.pc.connectionState || st.pc.iceConnectionState}${st.verified ? ' ✅sun raha' : ''} pk=${st.pkTotal || 0} lvl=${(st.lvl || 0).toFixed(3)} sunta-hai-mujhe=${this.hears[pid] && Date.now() - this.hears[pid] < 5000 ? 'haan' : 'nahi'}`);
+      }
+      return out.join('\n') || 'direct: koi nahi' + (this.enabled ? '' : ' (WebRTC nahi hai)');
     }
   };
   window.Rtc = Rtc;
@@ -707,13 +756,16 @@
         if (Rtc.allDirect()) return;                                           // everyone hears me directly
       }
       const msg = JSON.stringify({ t: 'live', pid: this.myPid(), s: this.seq++, c: 'a', a: abToB64(ADPCM.encode(pcm).buffer), k: this.kind });
+      this.tx++;
       if (G.mode === 'host') NET.broadcast(msg); else NET.send(msg);
     },
     end() { if (this.timer) { clearInterval(this.timer); this.timer = null; if (this.kind !== 'call') this.flush(); } this.kind = ''; },
     // play someone else's chunk
+    rx: {}, tx: 0,
     play(msg) {
+      if (msg.k === 'call') this.rx[msg.pid] = (this.rx[msg.pid] || 0) + 1;
       if (msg.pid === this.myPid() || G.recording) return;   // never play into my own recording
-      if (msg.k === 'call' && (!Call.on || Call.deaf || Rtc.connected(msg.pid))) return;   // speaker off / already heard directly
+      if (msg.k === 'call' && (!Call.on || Call.deaf || Rtc.heard(msg.pid))) return;   // speaker off / already heard directly
       const c = AC(); unlockAudio();
       const bytes = Uint8Array.from(atob(msg.a), ch => ch.charCodeAt(0));
       if (bytes.length < 4) return;
@@ -750,18 +802,20 @@
     }
   };
 
+  window.Live = Live;
   // ---------------- party voice: everyone hears everyone automatically; one mic button to talk any time
   const Call = {
     on: false, mic: false, wantMic: false, paused: false, deaf: false, muted: false, level: 0, volume: 1,
     members: {}, mics: {}, talkers: {}, checkT: null, engine: '',
     send(o) { if (!Live.isParty()) return; const m = JSON.stringify(Object.assign({ t: 'callst', pid: Live.myPid() }, o)); if (G.mode === 'host') NET.broadcast(m); else NET.send(m); },
     announce(quiet) { if (this.on) this.send({ on: 1, mic: this.mic ? 1 : 0, quiet: quiet ? 1 : 0 }); },
-    audioMode(on) { try { if (native && App.callAudio) App.callAudio(on); } catch (e) {} },
+    audioMode(on) { /* phone call mode sends sound to the earpiece on some phones: keep the normal loudspeaker */ },
     // join as a listener (no mic needed)
     join() {
       if (this.on || !Live.isParty()) return;
       this.on = true; this.members[Live.myPid()] = true;
       this.announce(true);
+      setTimeout(() => { if (this.on && !this.mic) toast('🎙 Baat karni hai? Mic button dabao — sab sunenge', 3500); }, 1800);
       Object.keys(this.members).forEach(p => Rtc.ensure(p));
     },
     async openMic() {
@@ -808,7 +862,7 @@
     toggleMic() { if (this.mic || (this.wantMic && this.paused)) this.micOff(); else this.micOn(); },
     toggleDeaf() {
       this.deaf = !this.deaf;
-      Rtc.muteRemote(this.deaf || !!G.recording);
+      Rtc.muteRemote(!!G.recording); Rtc.gains();
       toast(this.deaf ? '🔇 Dusron ki awaaz band' : '🔊 Dusron ki awaaz chalu');
       this.render();
     },
@@ -837,7 +891,7 @@
     async resume() {
       if (!this.paused) return;
       this.paused = false;
-      Rtc.muteRemote(this.deaf);
+      Rtc.muteRemote(false);
       if (this.wantMic && Live.isParty()) await this.micOn();
       this.render();
     },
@@ -875,6 +929,17 @@
       if (p && msg.pid !== Live.myPid() && !msg.quiet && !had && this.mics[msg.pid]) SFX.blip();
       this.render();
     },
+    diag() {
+      const me = Live.myPid(), lines = [];
+      lines.push(`Main: ${me} | mic ${this.mic ? 'ON' : 'off'} (${this.engine || '-'}) | level ${(this.level || 0).toFixed(3)} | bheja ${Live.tx}`);
+      lines.push(`Net: ${NET === window.Online ? 'online, servers ' + (Online._up ? Online._up().length : '?') : 'Wi-Fi'}${Online.weak ? ' (kamzor)' : ''}`);
+      for (const pid of Object.keys(this.members)) if (pid !== me) {
+        const p = playerById(pid);
+        lines.push(`${p ? p.name : pid}: mic ${this.mics[pid] ? 'ON' : 'off'} | relay se mila ${Live.rx[pid] || 0}`);
+      }
+      lines.push(Rtc.diag());
+      return lines.join('\n');
+    },
     reset() { this.leave(); this.members = {}; this.mics = {}; this.talkers = {}; this.paused = false; this.deaf = false; this.wantMic = false; this.render(); },
     render() {
       const party = !!(Live.isParty() && (G.mode === 'host' || G.myId));
@@ -900,7 +965,7 @@
       bar.innerHTML = `<b>${this.paused ? '⏸' : '🔊'}</b>` + ids.map(pid => {
         const p = playerById(pid), name = pid === me ? 'Aap' : (p ? p.name : '?');
         const mic = (pid === me ? this.mic : this.mics[pid]) ? '🎙' : '🔇';
-        const how = pid === me ? '' : Rtc.connected(pid) ? '🔗' : Rtc.pcs[pid] ? '⏳' : '☁️';
+        const how = pid === me ? '' : Rtc.heard(pid) ? '🔗' : '☁️';
         const col = p ? COLORS[p.cidx % COLORS.length][0] : '#fff';
         return `<span class="cm${this.talkers[pid] ? ' talk' : ''}${(pid === me ? this.mic : this.mics[pid]) ? ' mic' : ''}" data-cpid="${esc(pid)}" style="--pc:${col}">${mic}${how} ${esc(name)}</span>`;
       }).join('');
@@ -932,6 +997,7 @@
     btn.addEventListener('click', e => e.stopPropagation());
     G.stopPtt = () => {};
     $('#callMute').addEventListener('click', e => { e.stopPropagation(); Call.toggleDeaf(); });
+    $('#callBar').addEventListener('click', e => { e.stopPropagation(); confirmBox('📞 Call ki jaankari (screenshot bhejo agar dikkat ho):\n\n' + Call.diag()); });
   }
   function pttVisible() { Call.render(); }
 

@@ -14,6 +14,18 @@ game scores how close the imitation is (dialogue, tone, rhythm, timing). Score b
   8084/8884/8081). Messages are AES-GCM encrypted with a key derived from the room code, and the topic is a hash
   of the code, so others on the public relay cannot find or read a room. Audio is sent as 8-bit mu-law WAV.
 
+## v1.7
+- Voice chat fix for real phones:
+  - The relay is now always the baseline. A direct (WebRTC) link is used for a player only after sound
+    arriving on it has actually been measured, and only while its packets keep coming.
+  - Each listener tells the speaker "I hear you directly" every second. The speaker stops relaying only
+    when every listener has said so.
+  - Direct audio is played through the game's WebAudio engine (the same path as game sound).
+  - Earlier versions trusted "ICE connected" alone. When the WebView didn't play the direct audio, or
+    the phone's native mic was in use (no direct track), nobody heard anything.
+- Removed the phone-call audio mode. On some Android 12+ phones it moved all sound to the earpiece.
+- Tap the call bar for a status report (mic, packets, relay counts) to screenshot when something is wrong.
+
 ## v1.6
 - Online mode is built for bad mobile networks:
   - connects to all relay brokers at once, and each one reconnects in the background (half-open sockets

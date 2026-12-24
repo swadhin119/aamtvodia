@@ -321,3 +321,5 @@ input:focus { border-color: #ffd84d; }
 #callBar { font-size: 11px; padding: 3px 8px; gap: 4px; }
 #callBar .cm { padding: 1px 6px; opacity: .75; }
 #callBar .cm.mic { opacity: 1; background: rgba(93,255,143,.18); }
+#callBar { pointer-events: auto; cursor: pointer; }
+#alertText { white-space: pre-line; }
