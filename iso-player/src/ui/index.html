@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ISO Player</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>ISO Player</h1>
+  <input id="search" type="search" placeholder="Search games" aria-label="Search games" hidden>
+  <div class="spacer"></div>
+  <button id="saves" class="quiet">Saves folder</button>
+  <button id="controls" class="quiet">Controls</button>
+  <button id="add" class="primary">Add game</button>
+</header>
+
+<main>
+  <section id="empty" hidden>
+    <button id="drop" type="button">
+      <span class="disc" aria-hidden="true"></span>
+      <strong>Drop your game ISO here</strong>
+      <span>or click to choose a file</span>
+    </button>
+    <p>PSP, PlayStation, PlayStation 2, GameCube and Wii discs are recognised on their own.</p>
+  </section>
+  <section id="grid" aria-label="Your games"></section>
+  <p id="nomatch" hidden>No game matches that search.</p>
+</main>
+
+<div id="overlay" hidden><strong>Drop to add</strong></div>
+<div id="notice" role="status" hidden></div>
+<dialog id="dialog"><h2></h2><div class="body"></div><div class="actions"></div></dialog>
+<script src="ui.js"></script>
+</body>
+</html>

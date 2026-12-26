@@ -1,0 +1,30 @@
+name: ISO Player
+on:
+  push:
+    paths: ['iso-player/**', '.github/workflows/iso-player.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: iso-player
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: iso-player/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist:win
+      - run: node test/windows-smoke.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ISO-Player-Setup
+          path: iso-player/dist/ISO-Player-Setup-*.exe
+          if-no-files-found: error
