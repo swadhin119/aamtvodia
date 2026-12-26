@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { Engines, iniGet } = require('../src/lib/engines');
+const { Engines, PSP_STICK, iniGet } = require('../src/lib/engines');
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'iso player ü '));
 const savesDir = path.join(home, 'Saves');
@@ -24,7 +24,7 @@ async function until(what, check) {
 
   const psp = await engines.ppsspp(game);
   try {
-    await until('PPSSPP uses our memory stick folder', () => fs.existsSync(path.join(savesDir, 'PSP', 'PSP')));
+    await until('PPSSPP uses our memory stick folder', () => fs.existsSync(path.join(savesDir, PSP_STICK, 'PSP', 'SAVEDATA')));
   } finally { stop(psp); }
   console.log('PPSSPP ok');
 

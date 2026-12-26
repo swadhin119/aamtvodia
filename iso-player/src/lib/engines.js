@@ -7,6 +7,9 @@ const { writeAtomic } = require('./library');
 
 const EXE = { ppsspp: 'PPSSPPWindows64.exe', pcsx2: 'pcsx2-qt.exe', dolphin: 'Dolphin.exe' };
 
+// Must not be called just "PSP": PPSSPP treats a folder with that name as the inner PSP folder itself.
+const PSP_STICK = 'PSP Memory Stick';
+
 /** Minimal INI editor: keeps every other line as it was. Array values become repeated keys. */
 function iniSet(text, section, values) {
   const lines = text.split(/\r?\n/);
@@ -70,7 +73,7 @@ class Engines {
     if (!engine) return null;
     if (engine.managed) {
       // PPSSPP reads its memory stick location from installed.txt (UTF-8 with BOM).
-      const stick = path.join(this.savesDir, 'PSP');
+      const stick = path.join(this.savesDir, PSP_STICK);
       fs.mkdirSync(stick, { recursive: true });
       fs.writeFileSync(path.join(path.dirname(engine.exe), 'installed.txt'), `\ufeff${stick}`);
     }
@@ -164,4 +167,4 @@ class Engines {
   }
 }
 
-module.exports = { Engines, iniSet, iniGet };
+module.exports = { Engines, PSP_STICK, iniSet, iniGet };

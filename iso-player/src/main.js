@@ -5,7 +5,7 @@ const path = require('path');
 const { inspect, cueTracks, IsoError } = require('./lib/iso');
 const { Library, readJson, writeAtomic } = require('./lib/library');
 const { SaveFolder } = require('./lib/saves');
-const { Engines } = require('./lib/engines');
+const { Engines, PSP_STICK } = require('./lib/engines');
 
 // Tests point this at a throw-away folder.
 const ROOT = process.env.ISO_PLAYER_HOME;
@@ -126,7 +126,7 @@ function addFiles(files) {
 // ---------- playing ----------
 
 function saveRoot(game) {
-  return game.system === 'psp' ? path.join(savesDir, 'PSP') : path.join(savesDir, { ps1: 'PS1', ps2: 'PS2' }[game.system] || '', game.saveDir);
+  return game.system === 'psp' ? path.join(savesDir, PSP_STICK) : path.join(savesDir, { ps1: 'PS1', ps2: 'PS2' }[game.system] || '', game.saveDir);
 }
 
 /** Built-in emulator snapshots live outside the console's own save data. */
