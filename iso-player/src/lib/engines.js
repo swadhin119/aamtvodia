@@ -183,6 +183,8 @@ class Engines {
     create(path.join(config, 'config.yml'), 'Miscellaneous:\n  Exit RPCS3 when process finishes: true\n');
     create(path.join(config, 'input_configs', 'global', 'Default.yml'), ps3Input(process.platform === 'win32' ? PS3_PADS : PS3_PADS.slice(0, 1)));
 
+    fs.mkdirSync(path.join(root, 'log'), { recursive: true }); // RPCS3 skips its log on the first run without it
+
     // Only the saves go to our folder: the virtual hard disk next to them can grow to many gigabytes.
     const link = path.join(root, 'dev_hdd0', 'home', '00000001', 'savedata');
     const target = path.join(this.savesDir, 'PS3');

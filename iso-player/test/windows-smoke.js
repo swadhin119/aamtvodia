@@ -67,4 +67,9 @@ async function until(what, check) {
     await until('shadPS4 uses our save folder', () => fs.existsSync(path.join(savesDir, 'PS4', '1003', 'savedata')));
   } finally { stop(ps4); }
   console.log('shadPS4 ok');
-})().then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });
+})().then(() => process.exit(0), (e) => {
+  console.error(e);
+  const data = path.join(home, 'data', 'engines');
+  for (const f of fs.readdirSync(data, { recursive: true })) if (/^(rpcs3|shadps4)-data/.test(f)) console.error(f);
+  process.exit(1);
+});
