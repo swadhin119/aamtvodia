@@ -9,8 +9,11 @@ const { Engines, PSP_STICK, iniGet } = require('../src/lib/engines');
 
 // Not the temp folder: RPCS3 refuses to run from there.
 const home = fs.mkdtempSync(path.join(os.homedir(), 'iso player ü '));
+const unpacked = path.join(__dirname, '..', 'dist', 'win-unpacked');
 const savesDir = path.join(home, 'Saves');
-const engines = new Engines({ dataDir: path.join(home, 'data'), savesDir, bundledDir: path.join(__dirname, '..', 'dist', 'win-unpacked', 'resources', 'engines'), settings: () => ({}) });
+const engines = new Engines({ dataDir: path.join(home, 'data'), savesDir, bundledDir: path.join(unpacked, 'resources', 'engines'), settings: () => ({}) });
+// Build machines have no graphics driver and so no Vulkan loader; borrow the one Electron ships.
+process.env.PATH += `;${unpacked}`;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const stop = (child) => { try { execFileSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' }); } catch { /* already gone */ } };
 

@@ -5,7 +5,7 @@ const path = require('path');
 const { inspect, gamesIn, cueTracks, IsoError } = require('./lib/iso');
 const { Library, readJson, writeAtomic } = require('./lib/library');
 const { SaveFolder } = require('./lib/saves');
-const { Engines, PSP_STICK } = require('./lib/engines');
+const { Engines, DLL_MISSING, DLL_HELP, PSP_STICK } = require('./lib/engines');
 
 // Tests point this at a throw-away folder.
 const ROOT = process.env.ISO_PLAYER_HOME;
@@ -205,6 +205,7 @@ function startNative(game, child) {
   child.once('exit', (code) => {
     const quick = Date.now() - session.startedAt < 15000;
     finish();
+    if (code === DLL_MISSING) return notify(DLL_HELP);
     // shadPS4 also reports success when it could not load the game.
     if (!quick || (!code && game.system !== 'ps4')) return;
     notify(game.system === 'ps4'

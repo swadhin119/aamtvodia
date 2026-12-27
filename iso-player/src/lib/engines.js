@@ -7,6 +7,10 @@ const { writeAtomic, readJson } = require('./library');
 
 const EXE = { ppsspp: 'PPSSPPWindows64.exe', pcsx2: 'pcsx2-qt.exe', rpcs3: 'rpcs3.exe', shadps4: 'shadPS4.exe', dolphin: 'Dolphin.exe' };
 
+// Windows' exit code when a program could not start because a .dll is missing.
+const DLL_MISSING = 0xc0000135;
+const DLL_HELP = 'Windows is missing something this emulator needs. Install the newest driver for your graphics card (it brings Vulkan) and the "Microsoft Visual C++ Redistributable (x64)", then try again.';
+
 // Must not be called just "PSP": PPSSPP treats a folder with that name as the inner PSP folder itself.
 const PSP_STICK = 'PSP Memory Stick';
 
@@ -201,8 +205,9 @@ class Engines {
     if (magic.toString('latin1') !== 'SCEUF\0\0\0') throw new Error('This is not the PS3 system software. The file from the PlayStation site is called PS3UPDAT.PUP.');
     const child = await this.spawn(engine.exe, ['--headless', '--installfw', file], { env: this.setupRpcs3() });
     const timer = setTimeout(() => child.kill(), 15 * 60000);
-    await new Promise((resolve) => child.once('exit', resolve));
+    const code = await new Promise((resolve) => child.once('exit', resolve));
     clearTimeout(timer);
+    if (code === DLL_MISSING) throw new Error(DLL_HELP);
     if (!this.hasFirmware()) throw new Error('The PS3 system software could not be installed. Download the file again; if that does not help, let ISO Player through your antivirus.');
     return true;
   }
@@ -244,4 +249,4 @@ class Engines {
   }
 }
 
-module.exports = { Engines, PSP_STICK, iniSet, iniGet };
+module.exports = { Engines, DLL_MISSING, DLL_HELP, PSP_STICK, iniSet, iniGet };
