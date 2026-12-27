@@ -1,7 +1,7 @@
 {
   "name": "iso-player",
   "productName": "ISO Player",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Drop in a game ISO and play it. Detects the console, launches the right emulator and keeps your saves.",
   "author": "ISO Player contributors",
   "license": "GPL-3.0-or-later",

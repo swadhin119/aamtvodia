@@ -2,7 +2,7 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, shell, powerSaveBlocker } = require('electron');
 const fs = require('fs');
 const path = require('path');
-const { inspect, cueTracks, IsoError } = require('./lib/iso');
+const { inspect, gamesIn, cueTracks, IsoError } = require('./lib/iso');
 const { Library, readJson, writeAtomic } = require('./lib/library');
 const { SaveFolder } = require('./lib/saves');
 const { Engines, PSP_STICK } = require('./lib/engines');
@@ -14,7 +14,11 @@ const dataDir = app.getPath('userData');
 const savesDir = path.join(ROOT || path.join(app.getPath('documents'), 'ISO Player'), 'Saves');
 const settingsFile = path.join(dataDir, 'settings.json');
 
-const NAMES = { psp: 'PSP', ps1: 'PlayStation', ps2: 'PlayStation 2', gc: 'GameCube', wii: 'Wii', ps3: 'PlayStation 3', xbox: 'Xbox', pc: 'PC' };
+const NAMES = { psp: 'PSP', ps1: 'PlayStation', ps2: 'PlayStation 2', gc: 'GameCube', wii: 'Wii', ps3: 'PlayStation 3', ps4: 'PlayStation 4', xbox: 'Xbox', pc: 'PC' };
+const SITES = {
+  dolphin: 'https://dolphin-emu.org/download/',
+  firmware: 'https://www.playstation.com/en-us/support/hardware/ps3/system-software/',
+};
 const GAME_FILES = ['iso', 'cso', 'bin', 'cue', 'img', 'gcm'];
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
@@ -106,18 +110,25 @@ function listGames() {
 function refresh() { mainWindow?.webContents.send('games-changed'); }
 function notify(message) { mainWindow?.webContents.send('notice', message); }
 
-function addFiles(files) {
+function addFiles(dropped) {
   const added = [];
   const errors = [];
-  for (const file of files) {
+  const attempt = (file, fn) => {
     try {
-      const info = inspect(file);
-      if (info.system === 'unknown') throw new IsoError('No supported console game was found inside this file.');
-      if (info.system === 'ps3' || info.system === 'xbox') throw new IsoError(`This is a ${NAMES[info.system]} game. That console is not supported.`);
-      added.push(library.add(info).id);
+      fn();
     } catch (e) {
       errors.push(`${path.basename(file)}: ${e instanceof IsoError ? e.message : `could not be read (${e.code || e.message})`}`);
     }
+  };
+  const files = [];
+  for (const item of dropped) attempt(item, () => files.push(...gamesIn(item)));
+  for (const file of files) {
+    attempt(file, () => {
+      const info = inspect(file);
+      if (info.system === 'unknown') throw new IsoError('No supported console game was found inside this file.');
+      if (info.system === 'xbox') throw new IsoError('This is an Xbox game. That console is not supported.');
+      added.push(library.add(info).id);
+    });
   }
   refresh();
   return { added, errors };
@@ -151,14 +162,18 @@ async function play(id, fresh) {
     }
     if (game.system === 'ps2' && !engines.hasBios()) return { needBios: true };
 
+    if (game.system === 'ps3' && await engines.locate('rpcs3') && !engines.hasFirmware()) return { needFirmware: true };
+
     let child = null;
     if (game.system === 'psp') child = await engines.ppsspp(game);
     else if (game.system === 'ps2') child = await engines.pcsx2({ ...game, fresh });
+    else if (game.system === 'ps3') child = await engines.rpcs3(game);
+    else if (game.system === 'ps4') child = await engines.shadps4(game);
     else if (game.system === 'gc' || game.system === 'wii') child = await engines.dolphin(game);
 
     if (child) startNative(game, child);
     else if (game.system === 'psp' || game.system === 'ps1') startWeb(game, fresh);
-    else return { needEngine: game.system === 'ps2' ? 'pcsx2' : 'dolphin' };
+    else return { needEngine: { ps2: 'pcsx2', ps3: 'rpcs3', ps4: 'shadps4' }[game.system] || 'dolphin' };
     return {};
   } catch (e) {
     return { error: e.message };
@@ -188,9 +203,13 @@ function startNative(game, child) {
   begin({ game, kind: 'native', child });
   mainWindow?.minimize();
   child.once('exit', (code) => {
-    const quick = Date.now() - session.startedAt < 5000;
+    const quick = Date.now() - session.startedAt < 15000;
     finish();
-    if (code && quick) notify('The emulator closed right away. Please update your graphics driver and try again.');
+    // shadPS4 also reports success when it could not load the game.
+    if (!quick || (!code && game.system !== 'ps4')) return;
+    notify(game.system === 'ps4'
+      ? 'This game closed right away. PS4 emulation is still young and many games do not run yet. It also needs a decrypted dump and an up-to-date graphics driver.'
+      : 'The emulator closed right away. Please update your graphics driver and try again.');
   });
 }
 
@@ -265,12 +284,16 @@ function ipcLibrary() {
     const r = await dialog.showOpenDialog(mainWindow, { title: 'Choose game files', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Game discs', extensions: GAME_FILES }, { name: 'All files', extensions: ['*'] }] });
     return addFiles(r.filePaths);
   });
+  handle('browse-folder', async () => {
+    const r = await dialog.showOpenDialog(mainWindow, { title: 'Choose a PS3 or PS4 game folder', properties: ['openDirectory', 'multiSelections'] });
+    return addFiles(r.filePaths);
+  });
   handle('play', (id, fresh) => play(id, !!fresh));
   handle('remove', (id) => { if (session?.game.id !== id) library.remove(id); refresh(); });
   handle('open-saves', () => { fs.mkdirSync(savesDir, { recursive: true }); return shell.openPath(savesDir); });
   handle('show-file', (id) => { const g = library.get(id); if (g) shell.showItemInFolder(g.path); });
   handle('relocate', async (id) => {
-    const r = await dialog.showOpenDialog(mainWindow, { title: 'Where is this game now?', properties: ['openFile'], filters: [{ name: 'Game discs', extensions: GAME_FILES }] });
+    const r = await dialog.showOpenDialog(mainWindow, { title: 'Where is this game now?', ...(library.get(id)?.folder ? { properties: ['openDirectory'] } : { properties: ['openFile'], filters: [{ name: 'Game discs', extensions: GAME_FILES }] }) });
     if (r.canceled) return {};
     const info = inspect(r.filePaths[0]);
     if (info.id !== id) return { error: 'That file is a different game.' };
@@ -283,15 +306,23 @@ function ipcLibrary() {
     if (r.canceled) return {};
     try { engines.addBios(r.filePaths[0]); return { ok: true }; } catch (e) { return { error: e.message }; }
   });
+  handle('choose-firmware', async () => {
+    const r = await dialog.showOpenDialog(mainWindow, { title: 'Choose PS3UPDAT.PUP', properties: ['openFile'], filters: [{ name: 'PS3 system software', extensions: ['pup'] }] });
+    if (r.canceled) return {};
+    if (session || launching) return { error: 'Another game is running. Close it first.' };
+    launching = true;
+    notify('Installing the PS3 system software. This takes a minute or two.');
+    try { return { ok: await engines.installFirmware(r.filePaths[0]) }; } catch (e) { return { error: e.message }; } finally { launching = false; }
+  });
   handle('choose-engine', async (name) => {
-    if (!['dolphin', 'pcsx2', 'ppsspp'].includes(name)) throw new Error('Unknown emulator');
+    if (!['dolphin', 'pcsx2', 'rpcs3', 'shadps4'].includes(name)) throw new Error('Unknown emulator');
     const r = await dialog.showOpenDialog(mainWindow, { title: 'Choose the emulator program', properties: ['openFile'], filters: process.platform === 'win32' ? [{ name: 'Programs', extensions: ['exe'] }] : [] });
     if (r.canceled) return {};
     settings.enginePaths = { ...settings.enginePaths, [name]: r.filePaths[0] };
     writeAtomic(settingsFile, JSON.stringify(settings, null, 2));
     return { ok: true };
   });
-  handle('open-dolphin-site', () => shell.openExternal('https://dolphin-emu.org/download/'));
+  handle('open-site', (name) => { if (Object.hasOwn(SITES, name)) return shell.openExternal(SITES[name]); });
 }
 
 // ---------- start-up ----------

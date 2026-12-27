@@ -98,7 +98,7 @@ async function play(id, fresh) {
     const r = await api.play(id, fresh);
     if (r.error || r.notice) notice(r.error || r.notice);
     else if (r.missing) await relocate(id);
-    else if (r.needBios) { busy = false; await setupBios(id, fresh); } else if (r.needEngine) { busy = false; await setupEngine(r.needEngine, id, fresh); }
+    else if (r.needBios) { busy = false; await setupBios(id, fresh); } else if (r.needFirmware) { busy = false; await setupFirmware(id, fresh); } else if (r.needEngine) { busy = false; await setupEngine(r.needEngine, id, fresh); }
   } finally {
     busy = false;
   }
@@ -115,12 +115,25 @@ async function setupBios(id, fresh) {
   if (r.ok) await play(id, fresh);
 }
 
+async function setupFirmware(id, fresh) {
+  const pick = await ask('PS3 games need the PS3 system software', [
+    'Sony offers it as a free download. On the PlayStation site, choose the download for a computer; you get a file called PS3UPDAT.PUP.',
+    'Choose that file here once and every PS3 game will use it from then on.',
+  ], [['Not now', null], ['Open PlayStation site', 'site'], ['Choose PS3UPDAT.PUP', 'pick', 'primary']]);
+  if (pick === 'site') { await api.openSite('firmware'); return setupFirmware(id, fresh); }
+  if (pick !== 'pick') return;
+  const r = await api.chooseFirmware();
+  if (r.error) notice(r.error);
+  if (r.ok) { notice('PS3 system software installed'); await play(id, fresh); }
+}
+
+const ENGINE_NAMES = { pcsx2: ['PS2', 'PCSX2'], rpcs3: ['PS3', 'RPCS3'], shadps4: ['PS4', 'shadPS4'] };
 async function setupEngine(name, id, fresh) {
   const dolphin = name === 'dolphin';
-  const pick = await ask(dolphin ? 'GameCube and Wii games need Dolphin' : 'PS2 games need PCSX2',
-    [dolphin ? 'Download Dolphin (free) from its official site, extract it, then choose Dolphin.exe here. You only do this once.' : 'Install PCSX2, then choose the program here. You only do this once.'],
+  const pick = await ask(dolphin ? 'GameCube and Wii games need Dolphin' : `${ENGINE_NAMES[name][0]} games need ${ENGINE_NAMES[name][1]}`,
+    [dolphin ? 'Download Dolphin (free) from its official site, extract it, then choose Dolphin.exe here. You only do this once.' : `Install ${ENGINE_NAMES[name][1]}, then choose the program here. You only do this once.`],
     [['Not now', null], ...(dolphin ? [['Open Dolphin site', 'site']] : []), ['Choose program', 'pick', 'primary']]);
-  if (pick === 'site') await api.openDolphinSite();
+  if (pick === 'site') await api.openSite('dolphin');
   if (pick === 'pick' && (await api.chooseEngine(name)).ok) await play(id, fresh);
 }
 
@@ -133,16 +146,16 @@ async function added(result) {
 
 function showControls() {
   const rows = [
-    ['D-pad', 'Arrow keys', 'Arrow keys', 'Arrow keys'],
-    ['Cross', 'Z', 'X', 'K'], ['Circle', 'X', 'Z', 'L'], ['Square', 'A', 'S', 'J'], ['Triangle', 'S', 'A', 'I'],
-    ['Start', 'Space', 'Enter', 'Enter'], ['Select', 'V', 'V', 'Backspace'],
-    ['L1 / R1', 'Q / W', 'Q / E', 'Q / E'], ['L2 / R2', '', 'Tab / R', '1 / 3'],
-    ['Left stick', 'I J K L', 'T F G H', 'W A S D'],
-    ['Quick save', 'F2', 'F5', 'F1'], ['Quick load', 'F4', 'F8', 'F3'], ['Menu / exit', 'Esc', 'Close window', 'Esc'],
+    ['D-pad', ...Array(5).fill('Arrow keys')],
+    ['Cross', 'Z', 'X', 'K', 'X', 'N'], ['Circle', 'X', 'Z', 'L', 'C', 'B'], ['Square', 'A', 'S', 'J', 'Z', 'V'], ['Triangle', 'S', 'A', 'I', 'V', 'C'],
+    ['Start / Options', 'Space', 'Enter', 'Enter', 'Enter', 'Enter'], ['Select / Touchpad', 'V', 'V', 'Backspace', 'Space', 'Space'],
+    ['L1 / R1', 'Q / W', 'Q / E', 'Q / E', 'Q / E', 'Q / U'], ['L2 / R2', '', 'Tab / R', '1 / 3', 'R / T', 'E / O'],
+    ['Left stick', 'I J K L', 'T F G H', 'W A S D', 'W A S D', 'W A S D'],
+    ['Quick save', 'F2', 'F5', 'F1', '', ''], ['Quick load', 'F4', 'F8', 'F3', '', ''], ['Menu / exit', 'Esc', 'Close window', 'Esc', 'Alt+F4', 'Alt+F4'],
   ];
-  const table = el('table', {}, el('tr', {}, ...['', 'PSP', 'PlayStation', 'PS2'].map((t) => el('th', { textContent: t }))),
+  const table = el('table', {}, el('tr', {}, ...['', 'PSP', 'PS1', 'PS2', 'PS3', 'PS4'].map((t) => el('th', { textContent: t }))),
     ...rows.map((r) => el('tr', {}, ...r.map((t) => el('td', { textContent: t })))));
-  ask('Keyboard controls', ['Xbox and PlayStation controllers work as soon as you connect them.', table], [['Close', null, 'primary']]);
+  ask('Keyboard controls', ['Xbox and PlayStation controllers work without any setup. Connect them before starting the game.', table], [['Close', null, 'primary']]);
 }
 
 let depth = 0;
@@ -158,6 +171,7 @@ addEventListener('drop', async (e) => {
 });
 
 $('add').onclick = $('drop').onclick = async () => added(await api.browse());
+$('addfolder').onclick = async () => added(await api.browseFolder());
 $('saves').onclick = () => api.openSaves();
 $('controls').onclick = showControls;
 $('search').oninput = render;

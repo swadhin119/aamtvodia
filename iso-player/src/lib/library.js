@@ -50,9 +50,9 @@ class Library {
   add(info) {
     let game = this.get(info.id);
     if (game) {
-      Object.assign(game, { path: info.path, sectorSize: info.sectorSize });
+      Object.assign(game, { path: info.path, folder: info.folder, sectorSize: info.sectorSize });
     } else {
-      game = { id: info.id, system: info.system, serial: info.serial, title: info.title, path: info.path, sectorSize: info.sectorSize, addedAt: Date.now(), lastPlayed: 0, playSeconds: 0 };
+      game = { id: info.id, system: info.system, serial: info.serial, title: info.title, path: info.path, folder: info.folder, sectorSize: info.sectorSize, addedAt: Date.now(), lastPlayed: 0, playSeconds: 0 };
       // The folder name is fixed at first add: later title changes must not orphan the saves.
       game.saveDir = `${safeName(info.title)} [${safeName(info.serial || info.id.split('-').pop())}]`;
       if (this.games.some((g) => g.system === game.system && g.saveDir.toLowerCase() === game.saveDir.toLowerCase())) game.saveDir += ` ${info.id.split('-').pop()}`;

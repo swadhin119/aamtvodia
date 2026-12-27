@@ -1,11 +1,11 @@
 'use strict';
-// Launching the native emulators (PPSSPP, PCSX2, Dolphin) already configured, with saves in our folder.
+// Launching the native emulators (PPSSPP, PCSX2, RPCS3, shadPS4, Dolphin) already configured, with saves in our folder.
 const fs = require('fs');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
-const { writeAtomic } = require('./library');
+const { writeAtomic, readJson } = require('./library');
 
-const EXE = { ppsspp: 'PPSSPPWindows64.exe', pcsx2: 'pcsx2-qt.exe', dolphin: 'Dolphin.exe' };
+const EXE = { ppsspp: 'PPSSPPWindows64.exe', pcsx2: 'pcsx2-qt.exe', rpcs3: 'rpcs3.exe', shadps4: 'shadPS4.exe', dolphin: 'Dolphin.exe' };
 
 // Must not be called just "PSP": PPSSPP treats a folder with that name as the inner PSP folder itself.
 const PSP_STICK = 'PSP Memory Stick';
@@ -43,6 +43,15 @@ const PAD = {
   LUp: '-LeftY', LDown: '+LeftY', LLeft: '-LeftX', LRight: '+LeftX',
   RUp: '-RightY', RDown: '+RightY', RLeft: '-RightX', RRight: '+RightX',
 };
+
+// RPCS3 only gives player 1 a keyboard. Its "copilot" device types (0xa004 = helps player 1) let every
+// kind of controller act as player 1 as well, so nothing has to be chosen.
+const PS3_PADS = [['Keyboard', 'Keyboard'], ['XInput', 'XInput Pad #1'], ['DualShock 4', 'DS4 Pad #1'], ['DualSense', 'DualSense Pad #1']];
+const ps3Input = (pads) => pads.map(([handler, device], i) => `Player ${i + 1} Input:
+  Handler: ${handler}
+  Device: "${device}"
+  Buddy Device: ""
+${i ? '  Config:\n    Device Class Type: 40964\n' : ''}`).join('');
 
 class Engines {
   constructor({ dataDir, bundledDir, savesDir, settings }) {
@@ -125,7 +134,7 @@ class Engines {
     const args = ['-batch', '-fullscreen'];
     const resume = this.resumeState(folders.Savestates);
     if (resume && !game.fresh) args.push('-statefile', resume);
-    return this.spawn(engine.exe, [...args, '--', game.path], env);
+    return this.spawn(engine.exe, [...args, '--', game.path], { env });
   }
 
   patchPcsx2(text, folders) {
@@ -150,6 +159,74 @@ class Engines {
     } catch { return null; }
   }
 
+  /** RPCS3's own data (firmware, caches, settings) stays outside the program folder, so updates keep it. */
+  rpcs3Home() {
+    const base = path.join(this.dataDir, 'engines', 'rpcs3-data');
+    if (process.platform === 'win32') return { root: base, config: path.join(base, 'config'), env: { ...process.env, RPCS3_CONFIG_DIR: base + path.sep } };
+    const root = path.join(base, 'rpcs3');
+    return { root, config: root, env: { ...process.env, XDG_CONFIG_HOME: base, XDG_CACHE_HOME: path.join(base, 'cache') } };
+  }
+
+  hasFirmware() {
+    const flash = path.join(this.rpcs3Home().root, 'dev_flash');
+    return ['vsh/etc/version.txt', 'sys/external/liblv2.sprx'].every((f) => fs.existsSync(path.join(flash, f)));
+  }
+
+  setupRpcs3() {
+    const { root, config, env } = this.rpcs3Home();
+    const create = (file, text) => { if (!fs.existsSync(file)) writeAtomic(file, text); };
+    create(path.join(root, 'GuiConfigs', 'CurrentSettings.ini'), '[main_window]\ninfoBoxEnabledWelcome=false\n\n[Meta]\ncheckUpdateStart=false\n');
+    create(path.join(config, 'config.yml'), 'Miscellaneous:\n  Exit RPCS3 when process finishes: true\n');
+    create(path.join(config, 'input_configs', 'global', 'Default.yml'), ps3Input(process.platform === 'win32' ? PS3_PADS : PS3_PADS.slice(0, 1)));
+
+    // Only the saves go to our folder: the virtual hard disk next to them can grow to many gigabytes.
+    const link = path.join(root, 'dev_hdd0', 'home', '00000001', 'savedata');
+    const target = path.join(this.savesDir, 'PS3');
+    fs.mkdirSync(target, { recursive: true });
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    const now = fs.lstatSync(link, { throwIfNoEntry: false });
+    if (now?.isSymbolicLink()) fs.unlinkSync(link);
+    else if (now) fs.rmdirSync(link); // only ever removes an empty folder
+    fs.symlinkSync(target, link, 'junction');
+    return env;
+  }
+
+  /** Installs PS3UPDAT.PUP without showing any RPCS3 window. Returns false when RPCS3 is not available. */
+  async installFirmware(file) {
+    const engine = await this.locate('rpcs3');
+    if (!engine) return false;
+    const fd = fs.openSync(file, 'r');
+    const magic = Buffer.alloc(8);
+    try { fs.readSync(fd, magic, 0, 8, 0); } finally { fs.closeSync(fd); }
+    if (magic.toString('latin1') !== 'SCEUF\0\0\0') throw new Error('This is not the PS3 system software. The file from the PlayStation site is called PS3UPDAT.PUP.');
+    const child = await this.spawn(engine.exe, ['--headless', '--installfw', file], { env: this.setupRpcs3() });
+    const timer = setTimeout(() => child.kill(), 15 * 60000);
+    await new Promise((resolve) => child.once('exit', resolve));
+    clearTimeout(timer);
+    if (!this.hasFirmware()) throw new Error('The PS3 system software could not be installed. Download the file again; if that does not help, let ISO Player through your antivirus.');
+    return true;
+  }
+
+  async rpcs3(game) {
+    const engine = await this.locate('rpcs3');
+    if (!engine) return null;
+    return this.spawn(engine.exe, ['--no-gui', '--fullscreen', game.path], { env: this.setupRpcs3() });
+  }
+
+  async shadps4(game) {
+    const engine = await this.locate('shadps4');
+    if (!engine) return null;
+    // shadPS4 keeps everything in a "user" folder below the directory it is started from.
+    const cwd = path.join(this.dataDir, 'engines', 'shadps4-data');
+    const file = path.join(cwd, 'user', 'config.json');
+    const home = path.join(this.savesDir, 'PS4');
+    // Without these folders shadPS4 asks about moving saves from an older version, even on a first start.
+    for (const d of ['savedata', 'trophy', 'inputs']) fs.mkdirSync(path.join(home, '1000', d), { recursive: true });
+    const config = readJson(file, {});
+    writeAtomic(file, JSON.stringify({ ...config, General: { ...config.General, home_dir: home } }, null, 2));
+    return this.spawn(engine.exe, ['--fullscreen', 'true', '--game', path.join(game.path, 'eboot.bin')], { cwd });
+  }
+
   async dolphin(game) {
     const engine = await this.locate('dolphin');
     if (!engine) return null;
@@ -158,9 +235,9 @@ class Engines {
     return this.spawn(engine.exe, ['-b', '-u', user, '-e', game.path]);
   }
 
-  spawn(exe, args, env = process.env) {
+  spawn(exe, args, { env = process.env, cwd = path.dirname(exe) } = {}) {
     return new Promise((resolve, reject) => {
-      const child = spawn(exe, args, { cwd: path.dirname(exe), env, stdio: 'ignore' });
+      const child = spawn(exe, args, { cwd, env, stdio: 'ignore' });
       child.once('error', (e) => reject(new Error(`Could not start ${path.basename(exe)}: ${e.message}`)));
       child.once('spawn', () => resolve(child));
     });

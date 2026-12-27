@@ -97,7 +97,7 @@ class DiscImage {
   }
 }
 
-/** PSP PARAM.SFO key/value table. */
+/** PARAM.SFO key/value table, the same on PSP, PS3 and PS4. */
 function parseSfo(buf) {
   const out = {};
   if (!buf || buf.length < 20 || buf.readUInt32LE(0) !== 0x46535000) return out;
@@ -150,9 +150,59 @@ function findCue(bin) {
   return null;
 }
 
+const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+
+/** PS3 and PS4 games are often dumped as folders. Accepts the folder itself or the EBOOT.BIN inside it. */
+function findFolderGame(input) {
+  let dir = path.resolve(input);
+  if (!isDir(dir)) {
+    if (path.basename(dir).toLowerCase() !== 'eboot.bin') return null;
+    dir = path.dirname(dir);
+    if (path.basename(dir).toUpperCase() === 'USRDIR') dir = path.dirname(dir);
+  }
+  if (path.basename(dir).toUpperCase() === 'PS3_GAME') dir = path.dirname(dir);
+  for (const [system, meta, boot] of [
+    ['ps4', 'sce_sys', 'eboot.bin'],
+    ['ps3', 'PS3_GAME', 'PS3_GAME/USRDIR/EBOOT.BIN'],
+    ['ps3', '', 'USRDIR/EBOOT.BIN'],
+  ]) {
+    const sfo = path.join(dir, meta, system === 'ps4' ? 'param.sfo' : 'PARAM.SFO');
+    if (isFile(sfo) && isFile(path.join(dir, boot))) return { system, dir, sfo, icon: path.join(dir, meta, system === 'ps4' ? 'icon0.png' : 'ICON0.PNG') };
+  }
+  return null;
+}
+
+function inspectFolder({ system, dir, sfo, icon }) {
+  const data = fs.readFileSync(sfo);
+  const values = parseSfo(data);
+  if (system === 'ps4' && /^gp/.test(values.CATEGORY)) throw new IsoError('This is a PS4 update, not the game. Keep it next to the game folder, named like the game folder with "-UPDATE" at the end, then add the game folder.');
+  const serial = clean(values.TITLE_ID);
+  const print = crypto.createHash('sha1').update(data).digest('hex').slice(0, 10);
+  const png = isFile(icon) ? fs.readFileSync(icon) : null;
+  return {
+    path: dir, folder: true, system, serial, title: clean(values.TITLE) || path.basename(dir), icon: png && isPng(png) ? png : null,
+    id: [system, serial.replace(/[^A-Za-z0-9]/g, ''), print].filter(Boolean).join('-'),
+  };
+}
+
+const isPng = (b) => b.subarray(1, 4).toString('latin1') === 'PNG';
+
+/** What to add for a dropped folder: the game it is, or else the games directly inside it. */
+function gamesIn(dir) {
+  if (!isDir(dir) || findFolderGame(dir)) return [dir];
+  const found = fs.readdirSync(dir).map((n) => path.join(dir, n))
+    .filter((p) => (isDir(p) ? findFolderGame(p) : /\.(iso|cso|cue|gcm)$/i.test(p)));
+  if (!found.length) throw new IsoError('No game was found in this folder. A PS4 game folder has eboot.bin and sce_sys inside, a PS3 one has PS3_GAME.');
+  return found;
+}
+
 function inspect(input) {
+  const folder = findFolderGame(input);
+  if (folder) return inspectFolder(folder);
   let file = path.resolve(input);
   const ext = path.extname(file).toLowerCase();
+  if (ext === '.pkg') throw new IsoError('.pkg files are installers and cannot be played directly. Add the PS4 game folder (with eboot.bin inside), or a PS3 .iso or folder.');
   if (ext === '.chd') throw new IsoError('.chd files are not supported yet. Please use an .iso, .cso or .bin/.cue.');
   if (['.zip', '.7z', '.rar'].includes(ext)) throw new IsoError('This is a compressed archive. Extract it first, then drop the .iso from inside it.');
   if (ext === '.bin' || ext === '.img') file = findCue(file) || file;
@@ -196,7 +246,20 @@ function detectIso9660(disc, pvd, info) {
     info.system = 'psp';
     info.serial = clean(sfo.DISC_ID);
     info.title = clean(sfo.TITLE);
-    if (icon && icon.subarray(1, 4).toString('latin1') === 'PNG') info.icon = icon;
+    if (icon && isPng(icon)) info.icon = icon;
+    return;
+  }
+  if (has('PS3_GAME')) {
+    const game = disc.list(root.get('PS3_GAME'));
+    const boot = game.has('USRDIR') && disc.file(disc.list(game.get('USRDIR')), 'EBOOT.BIN', 4);
+    // The file system of a PS3 disc is readable even when its contents are still encrypted.
+    if (boot && !['SCE\0', '\x7fELF'].includes(boot.toString('latin1'))) throw new IsoError('This PS3 disc image is still encrypted. Dump your disc again as a decrypted ISO or folder.');
+    const sfo = parseSfo(disc.file(game, 'PARAM.SFO', 1 << 16));
+    const icon = disc.file(game, 'ICON0.PNG', 4 << 20);
+    info.system = 'ps3';
+    info.serial = clean(sfo.TITLE_ID);
+    info.title = clean(sfo.TITLE);
+    if (icon && isPng(icon)) info.icon = icon;
     return;
   }
   const cnf = disc.file(root, 'SYSTEM.CNF', 4096);
@@ -210,8 +273,7 @@ function detectIso9660(disc, pvd, info) {
     }
   }
   if (has('PSX.EXE')) info.system = 'ps1';
-  else if (has('PS3_GAME')) info.system = 'ps3';
   else if (has('AUTORUN.INF') || [...root.keys()].some((n) => /^(SETUP|INSTALL|AUTORUN).*\.(EXE|MSI)$/.test(n))) info.system = 'pc';
 }
 
-module.exports = { inspect, cueTracks, parseSfo, DiscImage, IsoError };
+module.exports = { inspect, gamesIn, cueTracks, parseSfo, DiscImage, IsoError };

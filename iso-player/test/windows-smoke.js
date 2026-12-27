@@ -7,7 +7,8 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { Engines, PSP_STICK, iniGet } = require('../src/lib/engines');
 
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'iso player ü '));
+// Not the temp folder: RPCS3 refuses to run from there.
+const home = fs.mkdtempSync(path.join(os.homedir(), 'iso player ü '));
 const savesDir = path.join(home, 'Saves');
 const engines = new Engines({ dataDir: path.join(home, 'data'), savesDir, bundledDir: path.join(__dirname, '..', 'dist', 'win-unpacked', 'resources', 'engines'), settings: () => ({}) });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -43,4 +44,24 @@ async function until(what, check) {
     await until('PCSX2 writes its log', () => fs.existsSync(path.join(root, 'logs', 'emulog.txt')));
   } finally { stop(ps2); }
   console.log('PCSX2 ok');
+
+  // Real PS3 system software is Sony's, so only the way in is checked: RPCS3 runs, judges the file and exits.
+  const pup = path.join(home, 'PS3UPDAT.PUP');
+  fs.writeFileSync(pup, Buffer.concat([Buffer.from('SCEUF\0\0\0'), Buffer.alloc(4096)]));
+  await assert.rejects(engines.installFirmware(pup), /could not be installed/);
+  const { root: ps3 } = engines.rpcs3Home();
+  assert.match(fs.readFileSync(path.join(ps3, 'log', 'RPCS3.log'), 'utf8'), /PUP file is invalid/);
+  fs.writeFileSync(path.join(savesDir, 'PS3', 'probe'), 'x');
+  assert.ok(fs.existsSync(path.join(ps3, 'dev_hdd0', 'home', '00000001', 'savedata', 'probe')));
+  console.log('RPCS3 ok');
+
+  const ps4Game = path.join(home, 'CUSA00000');
+  fs.mkdirSync(ps4Game);
+  fs.writeFileSync(path.join(ps4Game, 'eboot.bin'), Buffer.alloc(64));
+  const ps4 = await engines.shadps4({ path: ps4Game });
+  try {
+    // It creates a home folder for each of its four users, inside our saves folder.
+    await until('shadPS4 uses our save folder', () => fs.existsSync(path.join(savesDir, 'PS4', '1003', 'savedata')));
+  } finally { stop(ps4); }
+  console.log('shadPS4 ok');
 })().then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });

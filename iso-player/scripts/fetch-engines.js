@@ -1,5 +1,5 @@
 'use strict';
-// Downloads the official Windows builds of PPSSPP and PCSX2 that ship inside the installer.
+// Downloads the official Windows builds of the emulators that ship inside the installer.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -16,6 +16,16 @@ const ENGINES = [
     name: 'pcsx2', version: '2.4.0', exe: 'pcsx2-qt.exe', file: 'pcsx2.7z',
     url: 'https://github.com/PCSX2/pcsx2/releases/download/v2.4.0/pcsx2-v2.4.0-windows-x64-Qt.7z',
     sha256: '0e62e7ebc8c96e9a98573c83950086ac83d6364cf4cfc5643a30ace0d048730d',
+  },
+  {
+    name: 'rpcs3', version: '0.0.44-20783', exe: 'rpcs3.exe', file: 'rpcs3.7z',
+    url: 'https://github.com/RPCS3/rpcs3-binaries-win/releases/download/build-127867be7ace3eb40b2bdc0ac0b2e75bfedce18b/rpcs3-v0.0.44-20783-127867be_win64_msvc.7z',
+    sha256: '86704603ad1889da591bed5cfa05b57631681e931db2b3482f176e7be6fde79d',
+  },
+  {
+    name: 'shadps4', version: '0.22.0', exe: 'shadPS4.exe', file: 'shadps4.zip',
+    url: 'https://github.com/shadps4-emu/shadPS4/releases/download/v.0.22.0/shadps4-win64-sdl-0.22.0.zip',
+    sha256: 'ca95a26142b93db98f66888cce672cda984f9dcc9e4797846f942b2fefa26938',
   },
 ];
 

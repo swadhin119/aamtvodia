@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
-const { inspect, cueTracks } = require('../src/lib/iso');
+const { inspect, gamesIn, cueTracks } = require('../src/lib/iso');
 const { Library, readJson } = require('../src/lib/library');
 const { SaveFolder } = require('../src/lib/saves');
 const { Engines, iniSet, iniGet } = require('../src/lib/engines');
@@ -94,6 +94,36 @@ test('GameCube, Wii, PC and unknown discs', () => {
   assert.equal(inspect(put('junk.iso', Buffer.alloc(0x9000, 7))).system, 'unknown');
   assert.throws(() => inspect(put('small.iso', Buffer.alloc(100))), /too small/);
   assert.throws(() => inspect(put('x.zip', Buffer.alloc(100))), /Extract/);
+  assert.throws(() => inspect(put('x.pkg', Buffer.alloc(100))), /installers/);
+});
+
+test('PS3 disc: read from an .iso, encrypted ones are refused', () => {
+  const disc = (boot) => makeIso({ PS3_GAME: { 'PARAM.SFO': makeSfo({ TITLE_ID: 'BLUS12345', TITLE: 'Test PS3' }), 'ICON0.PNG': PNG, USRDIR: { 'EBOOT.BIN': boot } } });
+  const a = inspect(put('ps3.iso', disc(Buffer.from('SCE\0rest'))));
+  assert.deepEqual([a.system, a.serial, a.title, a.icon], ['ps3', 'BLUS12345', 'Test PS3', PNG]);
+  assert.throws(() => inspect(put('ps3enc.iso', disc(Buffer.from('random')))), /encrypted/);
+});
+
+test('PS3 and PS4 game folders, directly, through EBOOT.BIN or one level up', () => {
+  const ps4 = path.dirname(put('all/CUSA00001/eboot.bin', 'x'));
+  put('all/CUSA00001/sce_sys/param.sfo', makeSfo({ TITLE_ID: 'CUSA00001', TITLE: 'Test PS4', CATEGORY: 'gd' }));
+  put('all/CUSA00001/sce_sys/icon0.png', PNG);
+  const boot = put('all/BLES00001/PS3_GAME/USRDIR/EBOOT.BIN', 'x');
+  put('all/BLES00001/PS3_GAME/PARAM.SFO', makeSfo({ TITLE_ID: 'BLES00001', TITLE: 'Test PS3' }));
+  const ps3 = path.join(tmp, 'all', 'BLES00001');
+
+  const a = inspect(ps4);
+  assert.deepEqual([a.system, a.serial, a.title, a.path, a.folder, a.icon], ['ps4', 'CUSA00001', 'Test PS4', ps4, true, PNG]);
+  assert.equal(inspect(path.join(ps4, 'eboot.bin')).id, a.id);
+  for (const p of [ps3, path.join(ps3, 'PS3_GAME'), boot]) assert.deepEqual([inspect(p).system, inspect(p).path], ['ps3', ps3]);
+
+  put('all/notes/readme.txt', 'x');
+  assert.deepEqual(gamesIn(path.join(tmp, 'all')).sort(), [ps3, ps4]);
+  assert.deepEqual(gamesIn(ps4), [ps4]);
+  assert.throws(() => gamesIn(path.join(tmp, 'all', 'notes')), /No game was found/);
+  put('CUSA00002-patch/eboot.bin', 'x');
+  put('CUSA00002-patch/sce_sys/param.sfo', makeSfo({ TITLE_ID: 'CUSA00002', CATEGORY: 'gp' }));
+  assert.throws(() => inspect(path.join(tmp, 'CUSA00002-patch')), /update/);
 });
 
 test('a .bin finds its .cue; cue names cannot leave the folder', () => {
@@ -139,6 +169,20 @@ test('PCSX2 config: saves redirected, controller added, player mappings kept', (
   assert.deepEqual(iniGet(out, 'Pad1', 'Circle'), ['SDL-0/FaceEast']);
   assert.equal(e.patchPcsx2(out, { Bios: 'C:\\b' }), out); // running it again changes nothing
   assert.deepEqual(iniGet(iniSet('', 'A', { b: 1 }), 'A', 'b'), ['1']);
+});
+
+test('RPCS3 set-up: saves go to our folder, player settings survive a second start', async () => {
+  const dir = path.join(tmp, 'r');
+  const e = new Engines({ dataDir: dir, savesDir: path.join(dir, 'Saves'), settings: () => ({}) });
+  e.setupRpcs3();
+  const { root, config } = e.rpcs3Home();
+  put(path.relative(tmp, path.join(config, 'config.yml')), 'mine');
+  put('r/Saves/PS3/BLES00001/SAVE.DAT', 'progress');
+  e.setupRpcs3();
+  assert.equal(fs.readFileSync(path.join(config, 'config.yml'), 'utf8'), 'mine');
+  assert.equal(fs.readFileSync(path.join(root, 'dev_hdd0/home/00000001/savedata/BLES00001/SAVE.DAT'), 'utf8'), 'progress');
+  assert.equal(e.hasFirmware(), false);
+  assert.equal(await e.installFirmware(put('no.pup', 'x')), false); // no RPCS3 here
 });
 
 test('BIOS check rejects other files', () => {
