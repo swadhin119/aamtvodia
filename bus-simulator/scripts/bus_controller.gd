@@ -504,8 +504,8 @@ func _build() -> void:
 	# Stands in for daylight bouncing around the driver's area.
 	_dash_light = OmniLight3D.new()
 	_dash_light.position = EYE + Vector3(-0.5, 0.5, 0.3)
-	_dash_light.omni_range = 3.2
-	_dash_light.light_energy = 2.0
+	_dash_light.omni_range = 4.2
+	_dash_light.light_energy = 3.2
 	_dash_light.light_specular = 0.2
 	_dash_light.light_color = Color(0.9, 0.92, 1.0)
 	_dash_light.visible = false

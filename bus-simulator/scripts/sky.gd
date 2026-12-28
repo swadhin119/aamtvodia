@@ -3,16 +3,16 @@ extends Node3D
 ## Sun, sky, fog, rain and the graphics quality levels.
 
 const LOOKS := {
-	"day": {"sky": "day", "sun": Color(1.0, 0.94, 0.85), "power": 2.3, "elev": 42.0, "amb": 1.75, "tone": Color(0.62, 0.69, 0.78), "fog": Color(0.66, 0.71, 0.75), "haze": 2600.0, "night": 0.0, "wet": 0.0, "exposure": 1.0},
-	"sunset": {"sky": "sunset", "sun": Color(1.0, 0.66, 0.40), "power": 2.2, "elev": 11.0, "amb": 1.9, "tone": Color(0.58, 0.54, 0.62), "fog": Color(0.74, 0.55, 0.43), "haze": 2200.0, "night": 0.35, "wet": 0.0, "exposure": 1.1},
-	"rain": {"sky": "rain", "sun": Color(0.78, 0.82, 0.88), "power": 0.45, "elev": 55.0, "amb": 2.1, "tone": Color(0.62, 0.66, 0.71), "fog": Color(0.50, 0.53, 0.56), "haze": 900.0, "night": 0.25, "wet": 1.0, "exposure": 1.05},
-	"night": {"sky": "night", "sun": Color(0.60, 0.68, 0.92), "power": 0.28, "elev": 42.0, "amb": 3.6, "tone": Color(0.24, 0.29, 0.42), "fog": Color(0.030, 0.036, 0.052), "haze": 2200.0, "night": 1.0, "wet": 0.0, "exposure": 1.3},
-	"night_rain": {"sky": "night", "sun": Color(0.55, 0.65, 0.95), "power": 0.18, "elev": 42.0, "amb": 3.6, "tone": Color(0.24, 0.29, 0.41), "fog": Color(0.028, 0.033, 0.045), "haze": 900.0, "night": 1.0, "wet": 1.0, "exposure": 1.3},
+	"day": {"sky": "day", "gain": 2.5, "sun": Color(1.0, 0.94, 0.85), "power": 2.1, "elev": 47.0, "amb": 1.75, "tone": Color(0.62, 0.69, 0.78), "fog": Color(0.66, 0.71, 0.75), "haze": 2600.0, "night": 0.0, "wet": 0.0, "exposure": 1.0},
+	"sunset": {"sky": "sunset", "gain": 2.0, "sun": Color(1.0, 0.66, 0.40), "power": 2.2, "elev": 9.0, "amb": 1.9, "tone": Color(0.58, 0.54, 0.62), "fog": Color(0.74, 0.55, 0.43), "haze": 2200.0, "night": 0.35, "wet": 0.0, "exposure": 1.1},
+	"rain": {"sky": "rain", "gain": 2.2, "sun": Color(0.78, 0.82, 0.88), "power": 0.45, "elev": 55.0, "amb": 2.1, "tone": Color(0.62, 0.66, 0.71), "fog": Color(0.50, 0.53, 0.56), "haze": 900.0, "night": 0.25, "wet": 1.0, "exposure": 1.05},
+	"night": {"sky": "night", "gain": 1.0, "sun": Color(0.60, 0.68, 0.92), "power": 0.28, "elev": 42.0, "amb": 3.6, "tone": Color(0.24, 0.29, 0.42), "fog": Color(0.030, 0.036, 0.052), "haze": 2200.0, "night": 1.0, "wet": 0.0, "exposure": 1.3},
+	"night_rain": {"sky": "night", "gain": 1.0, "sun": Color(0.55, 0.65, 0.95), "power": 0.18, "elev": 42.0, "amb": 3.6, "tone": Color(0.24, 0.29, 0.41), "fog": Color(0.028, 0.033, 0.045), "haze": 900.0, "night": 1.0, "wet": 1.0, "exposure": 1.3},
 }
 ## Hour of the day -> look, for the moving clock in Free Drive.
 const HOURS := [[0.0, "night"], [5.0, "night"], [6.3, "sunset"], [8.0, "day"], [16.2, "day"], [18.0, "sunset"], [19.3, "night"], [24.0, "night"]]
 const DAY_SECONDS := 720.0
-const SKY := "shader_type sky; uniform sampler2D a : source_color, filter_linear, repeat_enable; uniform sampler2D b : source_color, filter_linear, repeat_enable; uniform float t = 0.0; uniform float turn = 0.0; void sky() { vec2 c = SKY_COORDS; COLOR = mix(textureLod(a, c, 0.0).rgb, textureLod(b, c, 0.0).rgb, t); }"
+const SKY := "shader_type sky; uniform sampler2D a : source_color, filter_linear, repeat_enable; uniform sampler2D b : source_color, filter_linear, repeat_enable; uniform float t = 0.0; uniform vec2 gain = vec2(1.0); void sky() { vec2 c = SKY_COORDS; COLOR = mix(textureLod(a, c, 0.0).rgb * gain.x, textureLod(b, c, 0.0).rgb * gain.y, t); }"
 const QUALITY := [
 	{"scale": 0.65, "radius": 230.0, "density": 0.3, "shadow": 0, "msaa": 0, "glow": false, "probe": false, "cars": 0.5},
 	{"scale": 0.8, "radius": 330.0, "density": 0.6, "shadow": 1, "msaa": 0, "glow": true, "probe": false, "cars": 0.75},
@@ -97,10 +97,12 @@ func _blend(from: String, to: String, t: float, foggy: bool, azimuth: float) -> 
 	var b: Dictionary = LOOKS[to]
 	var l := {}
 	for k: String in a:
-		l[k] = a[k] if k == "sky" else lerp(a[k], b[k], t)
+		l[k] = a[k] if k in ["sky", "gain"] else lerp(a[k], b[k], t)
 	_sky.set_shader_parameter("a", Mats.tex("sky_" + a["sky"]))
 	_sky.set_shader_parameter("b", Mats.tex("sky_" + b["sky"]))
 	_sky.set_shader_parameter("t", t)
+	# The photographed skies are stored at a quarter of their brightness, to keep the sun above white.
+	_sky.set_shader_parameter("gain", Vector2(a["gain"], b["gain"]))
 	var az := deg_to_rad(azimuth)
 	env.sky_rotation.y = PI - deg_to_rad(azimuth - 35.0)
 	var el := deg_to_rad(l["elev"])

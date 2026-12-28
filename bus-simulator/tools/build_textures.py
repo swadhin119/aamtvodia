@@ -1,5 +1,7 @@
-"""Generates every texture in assets/tex. Usage: python build_textures.py <out> <group>..."""
-import sys, numpy as np
+"""Generates the drawn textures in assets/tex. Usage: python build_textures.py <out> <group>...
+With UBS_PHOTOS=<dir from fetch_textures.py> the walls take their surface from scanned plaster, concrete and stone.
+Ground, bark, broad leaves, grass and the day, sunset and rain skies come from build_photo_textures.py instead."""
+import os, glob, sys, numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from scipy.spatial import cKDTree
 from scipy.ndimage import gaussian_filter
@@ -78,9 +80,11 @@ def ground():
 class Facade:
     """Four bays by four floors, 3.2 m each. Layers: albedo, glass mask (alpha), height."""
     N = 1024; C = 256
-    def __init__(s, wall, seed, rough=.16):
+    def __init__(s, wall, seed, rough=.16, photo=None, rep=2, k=1.):
         s.r = np.random.default_rng(seed); n = noise(s.N, 1.5, seed); g = noise(s.N, .3, seed + 1)
         w = col(wall) * (1 + rough * (n - .5) * 2 + .08 * (g - .5))[..., None]
+        if photo and os.environ.get("UBS_PHOTOS"):
+            q = -(-s.N // rep); p = np.asarray(Image.open(glob.glob(f"{os.environ['UBS_PHOTOS']}/{photo}/Diffuse.*")[0]).convert("RGB").resize((q, q), Image.LANCZOS)) / 255.; p = np.tile(p, (rep, rep, 1))[:s.N, :s.N]; w = w * (p / p.mean((0, 1))) ** k
         s.a = Image.fromarray((np.clip(w, 0, 1) * 255).astype(np.uint8)); s.g = Image.new("L", (s.N, s.N), 0)
         s.h = Image.new("L", (s.N, s.N), 128); s.da, s.dg, s.dh = map(ImageDraw.Draw, (s.a, s.g, s.h)); s.seed = seed
     def rect(s, x, y, w, h, c, z=None, glass=None):
@@ -132,7 +136,7 @@ def facades():
             f.rect(x, y, 4, C, [.4, .42, .44], 190, 0); f.rect(x, y + 186, 128, 6, [.4, .42, .44], 180, 0)
     f.done("f_glass")
     # Concrete office: ribbon windows and fins.
-    f = Facade([.55, .53, .49], 110)
+    f = Facade([.52, .50, .46], 110, .16, "concrete_wall_001", 3, 1.6)
     for j in range(4):
         y = j * C
         for i in range(4): f.window(i * C + 26, y + 52, 204, 124, [.16, .17, .18], 6, 3)
@@ -140,7 +144,7 @@ def facades():
         for i in range(4): f.rect(i * C - 9, y, 18, 226, [.64, .62, .58], 230, 0)
     f.rect(1015, 0, 9, 1024, [.64, .62, .58], 230, 0); f.done("f_office")
     # Indian apartment: painted plaster (tinted in shader), grille balconies, AC units.
-    f = Facade([.80, .78, .74], 120, .22)
+    f = Facade([.74, .72, .67], 120, .22, "worn_plaster_wall", 2, .55)
     for j in range(4):
         y = j * C; f.rect(0, y + 238, 1024, 12, [.88, .86, .82], 205, 0); f.rect(0, y + 250, 1024, 6, [.42, .40, .37], 80, 0)
         for i in range(4):
@@ -156,7 +160,7 @@ def facades():
                     f.rect(x + 146, y + 198, 62, 34, [.78, .78, .76], 250, 0); f.da.ellipse([x + 152, y + 201, x + 180, y + 229], fill=(70, 72, 74))
     f.done("f_apart")
     # Sandstone with jharokha arches.
-    f = Facade([.60, .34, .22], 130, .2)
+    f = Facade([.56, .37, .27], 130, .2, "red_sandstone_wall", 3, .9)
     for j in range(4):
         y = j * C; f.rect(0, y + 232, 1024, 9, [.72, .45, .31], 230, 0); f.rect(0, y + 241, 1024, 15, [.50, .27, .17], 170, 0)
         for k in range(64): f.rect(k * 16 + 3, y + 243, 9, 11, [.68, .41, .28], 225, 0)
@@ -173,7 +177,7 @@ def facades():
                 f.rect(ax, y + 146, aw, 6, [.70, .43, .30], 200, 0)
     f.done("f_stone")
     # Alpine: white plaster, timber shutters.
-    f = Facade([.84, .81, .74], 140, .12)
+    f = Facade([.78, .76, .70], 140, .12, "white_plaster_02", 2, 1.5)
     for j in range(4):
         y = j * C; f.rect(0, y + 236, 1024, 20, [.27, .16, .09], 215, 0)
         for i in range(4):
@@ -187,9 +191,9 @@ def facades():
                 f.da.ellipse([px, py, px + 8, py + 7], fill=c)
     f.done("f_alpine")
     # Ground-floor shops: 8 units, each 6.4 m wide, two rows of four.
-    f = Facade([.45, .43, .40], 150)
+    f = Facade([.45, .43, .40], 150, .16, "white_plaster_02", 2, 1.5)
     names = ["HOTEL", "SWEETS", "MEDICAL", "CAFE", "BOOKS", "MOBILE", "BAZAAR", "TEXTILES"]
-    hues = [(150, 28, 30), (196, 112, 18), (18, 110, 78), (92, 48, 28), (28, 62, 130), (20, 120, 150), (150, 30, 90), (70, 40, 120)]
+    hues = [(120, 34, 32), (168, 112, 44), (30, 84, 66), (84, 54, 38), (38, 58, 104), (40, 96, 116), (112, 40, 68), (62, 48, 92)]
     font = ImageFont.truetype(FONT, 82)
     for k in range(8):
         x, y = (k % 2) * 512, (k // 2) * 256

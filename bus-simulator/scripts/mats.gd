@@ -55,6 +55,7 @@ void fragment() {
 const TERRAIN := COMMON + "
 uniform sampler2D grass : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D verge : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D dirt : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D paving : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D loaded : filter_nearest, repeat_disable;
@@ -67,8 +68,8 @@ void fragment() {
 	float steep = smoothstep(0.80, 0.62, wn.y + (n - 0.5) * 0.3);
 	float high = smoothstep(150.0, 230.0, wp.y + (n - 0.5) * 120.0);
 	vec3 g = mix(texture(grass, wp.xz / 5.0).rgb, texture(grass, wp.xz / 37.0).rgb, 0.45) * (0.7 + 0.6 * n);
-	g = mix(vec3(dot(g, vec3(0.3, 0.6, 0.1))), g, 0.65);
-	g = mix(g, texture(dirt, wp.xz / 9.0).rgb * vec3(0.72, 0.66, 0.52), smoothstep(0.50, 0.68, m * 0.6 + n * 0.5) * 0.7); // Bare, sun-dried patches.
+	g = mix(vec3(dot(g, vec3(0.3, 0.6, 0.1))), g, 0.9);
+	g = mix(g, texture(verge, wp.xz / 6.0).rgb * vec3(0.95, 0.92, 0.8), smoothstep(0.46, 0.66, m * 0.6 + n * 0.5) * 0.85); // Bare, sun-dried patches.
 	g = mix(g, g * vec3(0.62, 0.78, 0.6), smoothstep(-700.0, -1200.0, wp.z));
 	vec3 r = mix(texture(rock, wp.xz / 23.0).rgb, texture(rock, vec2(wp.x + wp.z, wp.y * 1.4) / 31.0).rgb, 0.6) * (0.85 + 0.7 * m);
 	vec3 s = texture(dirt, wp.xz / 4.0).rgb;
@@ -133,7 +134,7 @@ void fragment() {
 	if (a.a < 0.42) { discard; }
 	NORMAL = normalize(FRONT_FACING ? NORMAL : -NORMAL);
 	float v = texture(noise_tex, wp.xz / 47.0).g;
-	vec3 g = a.rgb * tint; g = mix(vec3(dot(g, vec3(0.3, 0.6, 0.1))), g, 0.72);
+	vec3 g = a.rgb * tint; g = mix(vec3(dot(g, vec3(0.3, 0.6, 0.1))), g, 0.9);
 	ALBEDO = g * ao * (0.62 + 0.55 * v); ROUGHNESS = 0.7; SPECULAR = 0.25;
 	BACKLIGHT = a.rgb * vec3(0.35, 0.38, 0.12) * ao;
 }
@@ -144,7 +145,9 @@ varying vec3 tint;
 void vertex() {
 	// Baked by tools/mk.py: sRGB base colour in UV and UV2.x, dye amount in UV2.y (V is flipped by glTF).
 	vec3 base = pow(vec3(UV.x, 1.0 - UV.y, UV2.x), vec3(2.2));
-	tint = mix(base, base * (0.25 + COLOR.rgb), 1.0 - UV2.y);
+	base = mix(vec3(dot(base, vec3(0.33))), base, 0.72);
+	vec3 dye = mix(vec3(dot(COLOR.rgb, vec3(0.33))), COLOR.rgb, 0.5) * 0.8;
+	tint = mix(base, base * (0.12 + dye), 1.0 - UV2.y);
 	if (walks) {
 		// Pedestrians pace a long narrow oval on the pavement; legs and arms swing from the hips.
 		float seed = fract(dot(MODEL_MATRIX[3].xz, vec2(0.371, 0.713)));
@@ -394,35 +397,35 @@ static func _make(n: String) -> Material:
 		return shader(FACADE, {"alb": tex(n), "nrm": tex(n + "_n"), "panes": Vector2(8, 4) if n == "f_glass" else Vector2(4, 4),
 			"metal": 0.55 if n == "f_glass" else 0.25, "sign_glow": 1.0 if n == "f_shop" else 0.0})
 	match n:
-		"asphalt": return shader(ROAD, {"alb": tex("asphalt"), "nrm": tex("asphalt_n"), "tile": 9.0, "gain": 1.25})
-		"paving": return shader(ROAD, {"alb": tex("paving"), "nrm": tex("paving_n"), "tile": 4.0, "rough": 0.85, "gain": 0.95})
+		"asphalt": return shader(ROAD, {"alb": tex("asphalt"), "nrm": tex("asphalt_n"), "tile": 8.0, "gain": 0.86})
+		"paving": return shader(ROAD, {"alb": tex("paving"), "nrm": tex("paving_n"), "tile": 4.0, "rough": 0.85, "gain": 0.8})
 		"median": return shader(ROAD, {"alb": tex("grass"), "nrm": tex("grass_n"), "tile": 3.0, "rough": 0.95, "gain": 0.8})
 		"white": return shader(MARK, {"tint": Color(0.86, 0.86, 0.83)})
 		"yellow": return shader(MARK, {"tint": Color(0.88, 0.60, 0.10)})
 		"kerb": return shader(CONCRETE)
 		"terrain", "terrain_far":
-			return shader(TERRAIN, {"grass": tex("grass"), "rock": tex("rock"), "dirt": tex("dirt"), "paving": tex("paving"), "far": n == "terrain_far", "loaded": loaded_map})
+			return shader(TERRAIN, {"grass": tex("grass"), "rock": tex("rock"), "dirt": tex("dirt"), "verge": tex("verge"), "paving": tex("paving"), "far": n == "terrain_far", "loaded": loaded_map})
 		"far_buildings": return shader(FARBLD, {"alb": tex("f_office"), "loaded": loaded_map})
 		"water": return shader(WATER, {"waves": tex("grass_n")})
-		"leaf_broad": return shader(LEAF, {"alb": tex("leaf_broad"), "crown": 4.4, "tint": Vector3(0.95, 0.95, 0.9)})
+		"leaf_broad": return shader(LEAF, {"alb": tex("leaf_broad"), "crown": 4.4, "tint": Vector3(0.9, 0.9, 0.9)})
 		"leaf_pine": return shader(LEAF, {"alb": tex("leaf_pine"), "crown": 2.0, "tint": Vector3(1.35, 1.35, 1.3), "sway": 0.4})
 		"leaf_palm": return shader(LEAF, {"alb": tex("leaf_palm"), "crown": 6.5})
-		"leaf_grass": return shader(LEAF, {"alb": tex("leaf_grass"), "crown": -0.5, "sway": 3.0})
+		"leaf_grass": return shader(LEAF, {"alb": tex("leaf_grass"), "crown": -0.5, "sway": 2.0})
 		"flat": return shader(PLAIN)
 		"veh": return shader(VEH_BODY, {"mask": tex("veh_mask"), "lamp": tex("veh_lamp"), "nrm": tex("veh_n")})
 		"traffic_bus": return shader(VEH_BODY, {"mask": tex("bus_mask"), "lamp": tex("bus_lamp"), "nrm": tex("bus_n"), "coach": true})
 		"person": return shader(PERSON)
 		"pool": return shader(POOL)
 		"pothole": return shader(POTHOLE)
-		"shoulder": return shader(ROAD, {"alb": tex("dirt"), "nrm": tex("grass_n"), "tile": 5.0, "rough": 0.95, "gain": 1.0})
+		"shoulder": return shader(ROAD, {"alb": tex("verge"), "nrm": tex("dirt_n"), "tile": 3.0, "rough": 0.95, "gain": 1.0})
 		"beam": return shader(POOL, {"beam": true, "tint": Color(0.85, 0.92, 1.0)})
 		"bark": return std(Color.WHITE, 0.95, 0.0, 0.0, "bark", 2.0)
-		"roof": return std(Color(0.8, 0.78, 0.75), 0.95, 0.0, 0.0, "rock", 0.7)
-		"stone": return std(Color(1.75, 0.98, 0.68), 0.9, 0.0, 0.0, "rock", 0.7)
-		"stone_pale": return std(Color(1.7, 1.52, 1.25), 0.9, 0.0, 0.0, "rock", 0.5)
+		"roof": return std(Color(0.85, 0.84, 0.82), 0.95, 0.0, 0.0, "concrete", 0.5)
+		"stone": return std(Color(1.0, 0.92, 0.86), 0.9, 0.0, 0.0, "sandstone", 0.9)
+		"stone_pale": return std(Color(1.15, 1.3, 1.4), 0.9, 0.0, 0.0, "sandstone", 0.7)
 		"rock": return std(Color(1.15, 1.12, 1.05), 0.95, 0.0, 0.0, "rock", 1.0)
 		"timber": return std(Color(1.0, 0.72, 0.5), 0.85, 0.0, 0.0, "bark", 1.0)
-		"tiles": return std(Color(1.1, 0.48, 0.34), 0.8, 0.0, 0.0, "paving", 1.0)
+		"tiles": return std(Color.WHITE, 0.8, 0.0, 0.0, "tiles", 1.0)
 		"led_green": return std(Color(0.2, 1.0, 0.45), 0.5, 0.0, 1.6)
 		"led_white": return std(Color(0.9, 0.95, 1.0), 0.5, 0.0, 1.0)
 		"led_red": return std(Color(1.0, 0.16, 0.08), 0.5, 0.0, 1.8)
