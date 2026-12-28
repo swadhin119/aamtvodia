@@ -5,7 +5,7 @@ extends Node3D
 
 const POINTS := [650.0, 950.0, 1300.0, 1700.0, 2150.0]
 const HORNS := ["horn_air", "horn_electric", "horn_low", "horn_melody"]
-const MIX := {"brake_apply": 0.35, "brake_release": 0.6, "air_purge": 0.4, "indicator_on": 0.45, "indicator_off": 0.4, "door_open": 0.5, "door_close": 0.5, "thump": 0.7, "crash": 0.8, "shift": 0.45, "turbo_release": 0.42, "creak": 0.25}
+const MIX := {"brake_apply": 0.35, "brake_release": 0.6, "air_purge": 0.4, "indicator_on": 0.45, "indicator_off": 0.4, "door_open": 0.5, "door_close": 0.5, "thump": 0.7, "crash": 0.8, "shift": 0.45, "turbo_release": 0.42, "creak": 0.25, "key_in": 0.7, "key_turn": 0.6, "chime": 0.35}
 
 var bus: BusController
 var horn_kind := 0
@@ -25,6 +25,7 @@ var _next := 0
 var _starting := 0.0
 var _creak := 3.0
 var _live := false
+var _starter: AudioStreamPlayer3D
 var _gain := 0.0
 
 func setup(p_bus: BusController) -> void:
@@ -53,15 +54,22 @@ func setup(p_bus: BusController) -> void:
 	bus.train.shifted.connect(func() -> void: _on_event("shift", 1.0))
 	bus.train.lifted_off.connect(func() -> void: _on_event("turbo_release", 0.8))
 
-func start() -> void:
+## The driver is in: doors, air and switches are heard from now on.
+func wake() -> void:
 	_live = true
+
+func crank() -> void:
 	_starting = 1.45
+	_starter = _shots[_next % _shots.size()]
 	_shot("engine_start", Vector3(0, 0.9, 5.2), 0.8, 1.0)
 
-func stop() -> void:
-	if _live:
+## Key off, or the starter let go before the engine caught.
+func cut() -> void:
+	if bus.train.running:
 		_shot("engine_stop", Vector3(0, 0.9, 5.2), 0.6, 1.0)
-	_live = false
+	elif _starter and _starting > 0.0:
+		_starter.stop()
+	_starting = 0.0
 
 func horn(on: bool) -> void:
 	if not on:
@@ -84,7 +92,7 @@ func _on_event(what: String, strength: float) -> void:
 		"crash": at = Vector3(0, 1.2, -5.5)
 		"shift", "turbo_release": at = Vector3(0, 0.9, 4.8)
 		"brake_apply": at = Vector3(0.6, 0.5, -4.6)
-	if what.begins_with("indicator"):
+	if what.begins_with("indicator") or what in ["key_in", "key_turn", "chime"]:
 		_cabin(n, MIX[what])
 		return
 	_shot(n, at, MIX[what] * strength, randf_range(0.94, 1.06))
@@ -113,8 +121,8 @@ func _process(delta: float) -> void:
 	if bus == null:
 		return
 	_starting = maxf(0.0, _starting - delta)
-	_gain = move_toward(_gain, 1.0 if _live and _starting <= 0.0 else 0.0, delta * (2.5 if _live else 6.0))
-	var r := bus.train.rpm * (1.0 + 0.006 * sin(Time.get_ticks_msec() * 0.0021) + 0.004 * sin(Time.get_ticks_msec() * 0.0057))
+	_gain = move_toward(_gain, 1.0 if _live and bus.train.running and _starting <= 0.0 else 0.0, delta * (2.5 if bus.train.running else 6.0))
+	var r := maxf(bus.train.rpm, 300.0) * (1.0 + 0.006 * sin(Time.get_ticks_msec() * 0.0021) + 0.004 * sin(Time.get_ticks_msec() * 0.0057))
 	var load := clampf(bus.train.load, 0.0, 1.0)
 	var i := 0
 	while i < POINTS.size() - 2 and r > POINTS[i + 1]:

@@ -18,10 +18,9 @@ func _init(p_size := 270.0) -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_tex = load("res://assets/tex/wheel_ui.png")
 
-## -1 full left, 1 full right. Fine around the middle.
+## -1 full left, 1 full right.
 func value() -> float:
-	var v := clampf(turned / lock, -1.0, 1.0)
-	return signf(v) * pow(absf(v), 1.25)
+	return clampf(turned / lock, -1.0, 1.0)
 
 func holds(finger: int) -> bool:
 	return _finger == finger

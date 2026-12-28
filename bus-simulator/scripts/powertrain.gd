@@ -22,12 +22,13 @@ var boost := 0.0
 var load := 0.0             # 0..1, how hard the engine is pulling
 var engine_braking := false
 var running := false
+var cranking := false
 var _shift := 0.0
 var _wait := 0.0
 
 func reset() -> void:
 	gear = 1
-	rpm = IDLE
+	rpm = IDLE if running else 0.0
 	boost = 0.0
 	load = 0.0
 	_shift = 0.0
@@ -43,6 +44,11 @@ func torque_at(r: float) -> float:
 
 ## v: forward speed in m/s. Returns the drive force in newtons, positive forwards.
 func step(delta: float, v: float, throttle: float, reverse: bool) -> float:
+	if not running:
+		rpm = move_toward(rpm, 210.0 if cranking else 0.0, delta * 900.0)
+		load = 0.0
+		boost = 0.0
+		return 0.0
 	if reverse != (gear < 0):
 		gear = -1 if reverse else 1
 		_shift = 0.0

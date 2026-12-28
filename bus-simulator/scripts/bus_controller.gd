@@ -5,15 +5,17 @@ extends CharacterBody3D
 ## Forces are real: engine torque through the gearbox, drag, slope, air brakes and tyre grip.
 
 signal crashed(impact: float)
+signal refused(why: String)   ## The driver wants to go but the engine is off, the parking brake is on or the door is open.
 signal sounded(what: String, strength: float)  ## One-off mechanical events, for BusAudio.
 
 const WHEELBASE := 6.4
 const AXLES := [-3.4, 2.95, 4.2]
-const MAX_STEER := deg_to_rad(40.0)
+const MAX_STEER := deg_to_rad(50.0)
 const GRAVITY := 9.81
 const EYE := Vector3(0.62, 2.16, -4.33)
 const DRIVER := Vector3(0.62, 0.84, -4.18)
 const SEATS := 40
+const CRANK := 1.2             ## Seconds on the starter until the engine catches
 const DOOR := Vector3(-1.25, 0.35, -4.95)
 
 @export var max_speed_kmh: float = 80.0
@@ -40,6 +42,8 @@ var signal_lit := false
 var door := 0.0
 var door_open := false
 var wipers := false
+var key := 1                   # Ignition lock: 0 off, 1 on, 2 start
+var parking := false           # Spring brake
 var riders := 0
 var headlights := false
 var inside := false
@@ -75,6 +79,12 @@ var _wiper_t := 0.0
 var _leaf: Array[MeshInstance3D] = []
 var _wiper_arms: Array[Node3D] = []
 var _was_braking := false
+var _crank_t := 0.0
+var _lamp_test := 0.0
+var _asked := 0.0
+var _key: Node3D
+var _lever: Node3D
+var _tell: Array[StandardMaterial3D] = []
 
 func setup(p_world: BusWorld, spec: Dictionary) -> void:
 	world = p_world
@@ -83,24 +93,61 @@ func setup(p_world: BusWorld, spec: Dictionary) -> void:
 	train.peak_torque = spec.get("torque_nm", 1050.0)
 	empty_mass = spec.get("mass", 12800.0)
 	_build()
-	paint(Color(spec["color"]), Color(spec["accent"]), spec.get("metallic", 0.6))
+	paint(Color(spec["color"]), Color(spec["accent"]), spec.get("metallic", 0.6), spec.get("gloss", 0.75))
 	audio = BusAudio.new()
 	add_child(audio)
 	audio.setup(self)
 
+## Engine running, ready to go.
 func start_engine() -> void:
+	key = 1
+	parking = false
 	train.running = true
-	audio.start()
+	train.reset()
+	audio.wake()
+	audio.crank()
 
-func stop_engine() -> void:
+## As a bus is left for the night: no key, parking brake on.
+func park_up() -> void:
+	key = 0
+	parking = true
 	train.running = false
-	audio.stop()
+	train.reset()
+	audio.wake()
 
-func paint(color: Color, accent: Color, metallic: float) -> void:
+func ready_to_go() -> bool:
+	return train.running and not parking
+
+func turn_key(to: int) -> void:
+	if to == key or (to == 2 and train.running):
+		return
+	if to == 0:
+		if train.running:
+			audio.cut()
+		train.running = false
+		sounded.emit("key_turn", 1.0)
+	elif to == 2:
+		_crank_t = 0.0
+		audio.crank()
+	elif key == 0:
+		_lamp_test = 1.6
+		sounded.emit("key_in", 1.0)
+		sounded.emit("chime", 1.0)
+	elif not train.running:   # Let go of the starter too early.
+		audio.cut()
+	key = to
+
+func set_parking(on: bool) -> void:
+	if on != parking:
+		parking = on
+		sounded.emit("air_purge" if on else "brake_release", 0.8)
+
+func paint(color: Color, accent: Color, metallic: float, gloss := 0.75) -> void:
 	for m in _paint:
 		m.set_shader_parameter("paint", color)
 		m.set_shader_parameter("accent", accent)
 		m.set_shader_parameter("flake", metallic)
+		m.set_shader_parameter("gloss", gloss)
 
 func set_touch_action(action: String, pressed: bool) -> void:
 	if action == "horn":
@@ -157,12 +204,17 @@ func set_inside(on: bool) -> void:
 
 func set_probe(on: bool) -> void:
 	_probe.visible = on
+	# On a wet road the whole street in front must show in the puddles, not only what the paint reflects.
+	var street := world.wet > 0.3
+	_probe.size = Vector3(68, 44, 130) if street else Vector3(16, 14, 22)
+	_probe.box_projection = street
+	_probe.blend_distance = 14.0 if street else 1.0
 	# Inside its box the probe also decides the ambient light; keep it equal to the world's.
 	var env := get_world_3d().environment
 	if env:
 		_probe.ambient_mode = ReflectionProbe.AMBIENT_COLOR
 		_probe.ambient_color = env.ambient_light_color
-		_probe.ambient_color_energy = env.ambient_light_energy * 0.6
+		_probe.ambient_color_energy = env.ambient_light_energy * (1.7 if street else 0.6)
 
 func set_signal(side: int) -> void:
 	signal_side = 0 if signal_side == side else side
@@ -233,6 +285,17 @@ func _physics_process(delta: float) -> void:
 	if door > 0.02:   # The interlock keeps a bus with an open door where it is.
 		push = false
 		pedal = true
+	_asked = maxf(0.0, _asked - delta)
+	if (gas or (reverse and brake)) and _asked <= 0.0 and absf(v) < 0.5 and (not train.running or parking or door > 0.02):
+		_asked = 2.5
+		refused.emit("engine" if not train.running else "parking" if parking else "door")
+	if not train.running or parking:
+		push = false
+	if key == 2 and not train.running:
+		_crank_t += delta
+		if _crank_t >= CRANK:
+			train.running = true
+	train.cranking = key == 2 and not train.running
 	throttle = move_toward(throttle, float(push), delta * (1.7 if push else 4.5))
 	if v > max_speed_kmh / 3.6 - 1.0 or v < -reverse_speed_kmh / 3.6 + 0.6:
 		throttle = minf(throttle, 0.35 if absf(v) < (max_speed_kmh if v > 0.0 else reverse_speed_kmh) / 3.6 else 0.0)
@@ -267,19 +330,21 @@ func _physics_process(delta: float) -> void:
 		v = 0.0
 	v += force / m * delta
 	v = move_toward(v, 0.0, minf(brake_air * braking, grip * GRAVITY * 0.95) * delta)
+	if parking:
+		v = move_toward(v, 0.0, minf(4.5, grip * GRAVITY * 0.7) * delta)
 	if signf(v) != signf(current_speed_kmh) and pedal:
 		v = 0.0
 
 	# The wheel turns quickly when parking and gently at speed. Past the grip limit the nose runs wide.
-	var limit := minf(MAX_STEER, atan(WHEELBASE * minf(4.0, grip * 5.4) / maxf(v * v, 0.01)))
-	var rate := lerpf(0.9, 0.42, clampf(absf(v) / 24.0, 0.0, 1.0))
+	var limit := minf(MAX_STEER, atan(WHEELBASE * minf(5.5, grip * 7.2) / maxf(v * v, 0.01)))
+	var rate := lerpf(1.5, 0.70, clampf(absf(v) / 24.0, 0.0, 1.0))
 	if smooth:   # The driver's hands set the pace; only the hydraulics hold them back a little.
-		rate = lerpf(1.7, 0.75, clampf(absf(v) / 24.0, 0.0, 1.0))
+		rate = lerpf(3.0, 1.3, clampf(absf(v) / 24.0, 0.0, 1.0))
 	steer_angle = move_toward(steer_angle, steer * limit, delta * (rate if steer != 0.0 else rate * 1.5))
 	steer_angle = clampf(steer_angle, -limit, limit)
 	var yaw := v / WHEELBASE * tan(steer_angle)
 	var side := absf(v * yaw)
-	var hold := grip * GRAVITY * (0.78 if brake_air < 0.5 else 0.62)
+	var hold := grip * GRAVITY * (0.82 if brake_air < 0.5 else 0.66)
 	if side > hold:
 		yaw *= hold / side
 		slip = maxf(slip, clampf((side - hold) / 2.0, 0.0, 1.0))
@@ -385,7 +450,7 @@ func _update_visuals(delta: float, v: float) -> void:
 		if w[4]:
 			w[0].rotation.y = -steer_angle
 	_steering.rotation = Vector3(-0.72, 0, 0)
-	_steering.rotate_object_local(Vector3.BACK, -steer_angle * 7.0)
+	_steering.rotate_object_local(Vector3.BACK, -steer_angle * 9.0)
 	_brake_glow = move_toward(_brake_glow, 1.0 if _was_braking and v >= -0.1 else 0.0, delta * 8.0)
 	var blink := Vector2(float(signal_lit and signal_side in [-1, 2]), float(signal_lit and signal_side in [1, 2]))
 	for i in [0, 3]:
@@ -409,7 +474,19 @@ func _update_visuals(delta: float, v: float) -> void:
 	gear = "R" if train.gear < 0 and speed > 0.3 else "N" if speed < 0.3 and throttle < 0.05 else str(maxi(train.gear, 1))
 	var ease := minf(1.0, delta * 9.0)
 	_needles[0].rotation.z = lerpf(_needles[0].rotation.z, deg_to_rad(135.0 - 270.0 * clampf(speed / 120.0, 0.0, 1.0)), ease)
-	_needles[1].rotation.z = lerpf(_needles[1].rotation.z, deg_to_rad(135.0 - 270.0 * clampf((train.rpm if train.running else 0.0) / 3000.0, 0.0, 1.0)), ease)
+	_needles[1].rotation.z = lerpf(_needles[1].rotation.z, deg_to_rad(135.0 - 270.0 * clampf(train.rpm / 3000.0, 0.0, 1.0)), ease)
+	_lamp_test = maxf(0.0, _lamp_test - delta) if key > 0 else 0.0
+	var test := _lamp_test > 0.0
+	if test:   # Both needles sweep round once when the key is turned.
+		for n in _needles:
+			n.rotation.z = deg_to_rad(135.0 - 270.0 * sin(clampf((1.6 - _lamp_test) / 1.6, 0.0, 1.0) * PI))
+	if inside:
+		_key.visible = key > 0
+		_key.rotation.z = lerp_angle(_key.rotation.z, [0.0, -0.75, -1.4][key], 1.0 - exp(-14.0 * delta))
+		_lever.rotation.x = lerpf(_lever.rotation.x, 0.75 if parking else -0.55, 1.0 - exp(-12.0 * delta))
+		var on := [key > 0 and not train.running, key > 0 and not train.running, parking and key > 0, door_open and key > 0, test or train.cranking]
+		for i in _tell.size():
+			_tell[i].albedo_color = Color(1.25, 1.25, 1.25) if test or on[i] else Color(0.10, 0.10, 0.10, 0.8)
 	if _probe.visible and Engine.get_physics_frames() % 30 == 0:
 		_probe.position.y = 4.8 + 0.01 * (Engine.get_physics_frames() / 30 % 2)  # A nudge re-captures it.
 
@@ -485,6 +562,39 @@ func _build() -> void:
 		face.add_child(n)
 		_needles.append(n)
 	needle.free()
+	for i in 5:   # Tell-tales between the dials: battery, oil, parking brake, door, engine
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.albedo_texture = Mats.tex("telltales")
+		m.uv1_scale = Vector3(0.2, 1, 1)
+		m.uv1_offset = Vector3(i * 0.2, 0, 0)
+		var q := QuadMesh.new()
+		q.size = Vector2(0.024, 0.024)
+		q.material = m
+		_mesh(q, face).position = Vector3((i - 2) * 0.026, 0.096 - 0.005 * absi(i - 2), 0.006)
+		_tell.append(m)
+	# Ignition lock and parking brake on their own panel, right of the dials.
+	var panel := Node3D.new()
+	panel.position = Vector3(0.985, 1.515, -5.075)
+	panel.rotation = Vector3(-0.62, -0.55, 0)
+	_cockpit.add_child(panel)
+	for n: String in ["lock", "key", "park"]:
+		var part: Node3D = pit.find_child(n, true, false)
+		part.reparent(panel, false)
+		part.transform = Transform3D(Basis.IDENTITY, {"lock": Vector3.ZERO, "key": Vector3(-0.045, -0.006, 0.026), "park": Vector3(0.052, -0.008, 0.016)}[n])
+	_key = panel.get_node("key")
+	_lever = panel.get_node("park")
+	for item: Array in [["OFF", -0.045, 0.036], ["ON", -0.012, 0.026], ["START", -0.008, -0.012], ["P", 0.052, 0.046]]:
+		var l := Label3D.new()
+		l.text = item[0]
+		l.font = load("res://assets/fonts/Rajdhani-Bold.ttf")
+		l.font_size = 40
+		l.outline_size = 0
+		l.pixel_size = 0.00028 if item[0] != "P" else 0.0006
+		l.modulate = Color(0.9, 0.9, 0.85) if item[0] != "P" else Color(1.0, 0.25, 0.2)
+		l.position = Vector3(item[1], item[2], 0.0172)
+		panel.add_child(l)
 	for z: float in AXLES:
 		for s: float in [-1.0, 1.0]:
 			var pivot := Node3D.new()

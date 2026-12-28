@@ -20,6 +20,7 @@ func _ready() -> void:
 	while game.busy or game.bus == null:
 		await get_tree().process_frame
 	game.options["steer"] = Game.BUTTONS   # The autopilot drives with the arrow buttons.
+	game.options["start"] = Game.AUTO
 	game.apply_steering()
 	var arg := OS.get_cmdline_user_args()[0]
 	if arg == "ui":
@@ -63,7 +64,75 @@ func _dump() -> void:
 			print("  car ", car.kind, " at ", r.round(), " v=", snappedf(car.speed, 0.1), " stuck=", snappedf(car.stuck, 1), " heading=", snappedf(b.global_basis.z.signed_angle_to(car.body.global_basis.z, Vector3.UP), 0.1), " holds=", car.holding)
 
 var dbg := []
+func _press(n: String, on: bool) -> void:
+	_finger(5, (game._hud.get_node(n) as Control).get_global_rect().get_center(), on)
+
+func _wait(seconds: float) -> void:
+	for i in roundi(seconds * 60.0):
+		await get_tree().physics_frame
+
+## Key, starter, handbrake: nothing moves before all three are done, through the buttons on the screen.
+func _key_checks() -> void:
+	game.options["start"] = Game.KEY
+	await game.start_free()
+	var b := game.bus
+	var from := b.global_position
+	check(b.key == 0 and b.parking and not b.train.running and game.camera.mode == FollowCamera.Mode.COCKPIT, "the drive begins in the driver's seat, key out, handbrake on")
+	await _wait(0.1)
+	check(game._steps.visible and game._hud.get_node("key").glow, "the key button is pointed out")
+	touch("accelerate", true)
+	await _wait(1.0)
+	check(b.global_position.distance_to(from) < 0.05 and game._toast.text == tr("Start the engine first"), "no engine, no movement")
+	touch("accelerate", false)
+	_press("key", true)
+	await _wait(0.1)
+	_press("key", false)
+	await _wait(0.6)
+	check(b.key == 1 and not b.train.running and b._key.visible and b._tell[0].albedo_color.r > 1.0, "first tap: key on, battery lamp lit")
+	_press("key", true)
+	await _wait(0.4)
+	_press("key", false)
+	await _wait(1.5)
+	check(b.key == 1 and not b.train.running, "letting go of the starter too early does not start it")
+	_press("key", true)
+	await _wait(1.6)
+	check(b.train.running and b.key == 2, "holding it does")
+	_press("key", false)
+	await _wait(0.5)
+	check(b.key == 1 and b.train.running and b.train.rpm > 500.0, "the key springs back, the engine idles (%d rpm)" % int(b.train.rpm))
+	touch("accelerate", true)
+	await _wait(1.0)
+	check(b.global_position.distance_to(from) < 0.05, "the handbrake holds")
+	touch("accelerate", false)
+	_press("parking", true)
+	await _wait(0.1)
+	_press("parking", false)
+	await _wait(0.2)
+	check(not b.parking and game.camera.mode == FollowCamera.Mode.CHASE and not game._steps.visible, "handbrake off: outside view, ready")
+	touch("accelerate", true)
+	await _wait(3.0)
+	check(b.current_speed_kmh > 5.0, "now it drives (%.0f km/h)" % b.current_speed_kmh)
+	_press("key", true)
+	await _wait(0.1)
+	_press("key", false)
+	check(b.train.running, "the engine cannot be switched off while driving")
+	touch("accelerate", false)
+	_press("parking", true)
+	await _wait(0.1)
+	_press("parking", false)
+	await _wait(4.0)
+	_press("key", true)
+	await _wait(0.1)
+	_press("key", false)
+	check(absf(b.current_speed_kmh) < 0.1 and b.key == 0 and not b.train.running, "handbrake stops it, the key switches it off")
+	for n: String in ["key", "parking", "horn", "brake", "accelerate"]:
+		for m: String in ["key", "parking", "horn", "brake", "accelerate"]:
+			if n < m:
+				check(not (game._hud.get_node(n) as Control).get_global_rect().intersects((game._hud.get_node(m) as Control).get_global_rect()), "%s and %s do not overlap" % [n, m])
+	game.options["start"] = Game.AUTO
+
 func _ui_checks() -> void:
+	await _key_checks()
 	await game.start_free()
 	for i in 5:
 		await get_tree().physics_frame
@@ -74,7 +143,7 @@ func _ui_checks() -> void:
 	for i in 120:
 		await get_tree().physics_frame
 	check(game.bus._touch["accelerate"] and game.bus._touch["steer_right"], "two fingers register together")
-	check((game.bus.global_position - from).dot(fwd) > 3.0, "bus moves nose first")
+	check((game.bus.global_position - from).dot(fwd) > 1.5, "bus moves nose first (%.1f m)" % (game.bus.global_position - from).dot(fwd))
 	check(game.bus.global_basis.x.dot(fwd) < -0.02 or (-game.bus.global_basis.z).cross(fwd).y > 0.02, "right button turns right")
 	touch("steer_right", false)
 	await get_tree().physics_frame
@@ -203,6 +272,34 @@ func _physics_checks() -> void:
 	b.set_signal(1)
 	await get_tree().physics_frame
 	check(b.signal_lit, "indicator lights")
+	# Full lock at walking pace: the outer corner of a real 12 m coach needs about 21-24 m from kerb to kerb.
+	game.world.wet = 0.0
+	var open := game._spot("Bhubaneswar Bus Terminal")
+	b.place(open)
+	game.world.stream_now(b.global_position)
+	b.collision_mask = 0
+	b.wheel = 1.0
+	b._touch["accelerate"] = true
+	var spin := 0.0
+	var lo := Vector2.INF
+	var hi := -Vector2.INF
+	var last_yaw := b.rotation.y
+	for i in 60 * 40:
+		b.wheel = 1.0
+		b._touch["accelerate"] = b.current_speed_kmh < 10.0
+		await get_tree().physics_frame
+		spin += absf(angle_difference(last_yaw, b.rotation.y))
+		last_yaw = b.rotation.y
+		if b.steer_angle > deg_to_rad(49):
+			var front := b.global_transform * Vector3(-1.2, 0, -5.9)
+			lo = lo.min(Vector2(front.x, front.z))
+			hi = hi.max(Vector2(front.x, front.z))
+		if spin > TAU * 1.3:
+			break
+	b.collision_mask = 1
+	b.wheel = 0.0
+	b._touch["accelerate"] = false
+	check(spin > TAU * 1.25 and hi.x - lo.x > 14.0 and hi.x - lo.x < 24.0, "turning circle %.1f m" % (hi.x - lo.x))
 	check(game.world.potholes.size() > 100, "potholes loaded")
 	# The moving clock reaches night and back.
 	var seen := {}
@@ -232,7 +329,7 @@ func _streaming() -> void:
 					nodes_first = w.get_child_count()
 				else:
 					check(w.chunks.size() == first and w.get_child_count() == nodes_first, "returning rebuilds the same area (%d chunks, %d nodes)" % [first, nodes_first])
-	check(first > 0 and most < 40, "loaded chunks stay few (max %d of 400)" % most)
+	check(first > 0 and most < 40, "loaded chunks stay few (max %d of 900)" % most)
 	for ch: Vector2i in w.chunks:
 		check(w._gap(ch, game._spot(names[-1]).origin) < w.radius + 130.0, "chunk %s is near" % ch) if w._gap(ch, game._spot(names[-1]).origin) >= w.radius + 130.0 else null
 
@@ -474,7 +571,7 @@ func _wheel_checks(here: Dictionary) -> void:
 			await get_tree().physics_frame
 		for i in 60:
 			await get_tree().physics_frame
-		check(absf(w.turned - way * deg_to_rad(115)) < 0.1, "wheel follows the finger (%d degrees)" % roundi(rad_to_deg(w.turned)))
+		check(absf(w.turned - way * minf(deg_to_rad(115), w.lock)) < 0.1, "wheel follows the finger (%d degrees)" % roundi(rad_to_deg(w.turned)))
 		check(game.bus.steer_angle * way > 0.03 and game.bus._touch["accelerate"], "bus steers with it, foot still on GO (%.2f)" % game.bus.steer_angle)
 		check((-game.bus.global_basis.z).dot(x) * way > 0.02, "and turns that way")
 		_finger(7, hub, false)

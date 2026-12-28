@@ -140,7 +140,7 @@ func _gui_input(event: InputEvent) -> void:
 			zoom(0.87)
 
 func zoom(k: float) -> void:
-	scale_ = clampf(scale_ * k, 0.12, 2.0)
+	scale_ = clampf(scale_ * k, 0.085, 2.0)
 
 func _tap(p: Vector2) -> void:
 	var best := 60.0

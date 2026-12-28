@@ -20,7 +20,8 @@ def shops(k, w, d, m="concrete", r=None):
         L = math.dist(c[i], c[(i + 1) % 4]); wall(k, c[i], c[(i + 1) % 4], 0, 4, "f_shop", r.randint(0, 1) * .5, r.randint(0, 3) * .25, 16)
     k.box((0, 4.02, 0), (w + 1.5, .22, d + 1.5), m, .3)
 def save(k, name, ao=5, s=20, smooth=35): 
-    o = k.obj(name, smooth); bake_ao([o], ao, s, 0.0); export(f"{OUT}/{name}.glb"); reset()
+    """k.fine holds railings, grilles and the like: a second object that the game only draws near by."""
+    o = [k.obj(name, smooth)] + ([k.fine.obj("fine", smooth)] if getattr(k, "fine", None) else []); bake_ao(o, ao, s, 0.0); export(f"{OUT}/{name}.glb"); reset()
 
 reset(); r = random.Random(4)
 if group == "bld1":
@@ -35,11 +36,15 @@ if group == "bld1":
 if group == "bld2":
     k = Kit(); shops(k, 19.2, 16, r=r); block(k, 19.2, 16, 4, 23.2, "f_office", 0, 0, .25); roof(k, 19.2, 16, 23.2, r); save(k, "bld_office_b", 6)
     for nm, w, d, h in (("a", 12.8, 12.8, 13.6), ("b", 16, 12.8, 20), ("c", 9.6, 12.8, 10.4)):
-        k = Kit(); shops(k, w, d, r=r); block(k, w, d, 4, h, "f_apart", 0, 0, r.randint(0, 3) * .25)
-        for f in range(int((h - 4) / 3.2 + .1)):
+        k = Kit(); k.fine = Kit(); shops(k, w, d, r=r); block(k, w, d, 4, h, "f_apart", 0, 0, r.randint(0, 3) * .25)
+        nf = int((h - 4) / 3.2 + .1)
+        for x in (-w / 2 + .12, w / 2 - .12):
+            for e in (-1, 1): k.box((x, h / 2 + 2, e * (d / 2 + .05)), (.36, h - 4, .22), "trim", faces="xXzZ")
+        for f in range(nf): k.box((0, 4 + 3.2 * f + .08, 0), (w + .34, .16, d + .34), "slab")
+        for f in range(nf):
             x = -w / 2 + 1.6 + 3.2 * r.randint(0, int(w / 3.2) - 1); y = 4 + 3.2 * f + .32
             k.box((x, y, d / 2 + .55), (2.9, .16, 1.1), "concrete", .3); k.box((x, y + .98, d / 2 + 1.06), (2.9, .06, .06), "metal")
-            for q in range(9): k.box((x - 1.4 + q * .35, y + .5, d / 2 + 1.06), (.03, .95, .03), "metal", faces="xXzZ")
+            for q in range(9): k.fine.box((x - 1.4 + q * .35, y + .5, d / 2 + 1.06), (.03, .95, .03), "metal", faces="xXzZ")
             for s in (-1, 1): k.box((x + s * 1.42, y + .98, d / 2 + .55), (.05, .05, 1.0), "metal")
         roof(k, w, d, h, r)
         for q in range(2): k.lathe([(0, 2.35), (.3, 2.32), (.36, 2.15), (.75, 2.0), (.8, 1.9), (.8, .75), (0, .75)], "tank", 14, "y", (-w * .25 + q * 1.9, h, -d * .25))
@@ -180,3 +185,118 @@ if group == "street":
     k = Kit(); k.lathe([(1.0, -26), (1.0, 0), (1.6, 0)], "concrete", 16); k.box((0, .6, 0), (17, 1.3, 2.4), "concrete", .3, bevel=.2); save(k, "pier", 4, 12)
     k = Kit(); q = random.Random(2); n = 14; R = [[(lambda d, e: (d[0] * e * 1.4, d[1] * e, d[2] * e * 1.1))((math.sin(pi * i / 9) * math.cos(2 * pi * j / n), math.cos(pi * i / 9), -math.sin(pi * i / 9) * math.sin(2 * pi * j / n)), 1 if i in (0, 9) else q.uniform(.78, 1.12)) for j in range(n)] for i in range(10)]
     k.grid(R, "rock", lambda i, j: (j * .2, i * .2), wrap=True, flip=True); save(k, "boulder", 1.5, 12, 25)
+
+# --- Houses -------------------------------------------------------------------
+class House(Kit):
+    """Walls have real openings: a frame, a recessed pane or door, a sill and a sunshade."""
+    def __init__(s): super().__init__(); s.fine = Kit()
+    def thin(s, *a, **k): s.fine.x = s.x; s.fine.box(*a, **k)
+    def side(s, a, b, y0, y1, holes, m="plaster", depth=.16):
+        """Wall from a to b (x, z), outside on the right. holes: (kind, centre along the wall, bottom over y0, width, height)."""
+        L = math.dist(a, b); ux, uz = (b[0] - a[0]) / L, (b[1] - a[1]) / L; nx, nz = -uz, ux; P = lambda t, y, o=0.: (a[0] + ux * t + nx * o, y, a[1] + uz * t + nz * o)
+        H = [(k, c - w / 2, c + w / 2, y0 + lo, y0 + lo + h) for k, c, lo, w, h in holes]
+        cut = lambda v, n: sorted({round(q, 4) for q in v} | {round(v[0] + (v[1] - v[0]) * i / n, 4) for i in range(1, n)})
+        X = cut([0, L] + [q for h in H for q in h[1:3]], 1 if H else 2); Y = cut([y0, y1] + [q for h in H for q in h[3:]], 1 if H else 2)
+        for x0, x1 in zip(X, X[1:]):
+            for q0, q1 in zip(Y, Y[1:]):
+                mx, my = (x0 + x1) / 2, (q0 + q1) / 2
+                if not any(h[1] < mx < h[2] and h[3] < my < h[4] for h in H): s.poly([P(x0, q0), P(x1, q0), P(x1, q1), P(x0, q1)], m)
+        yaw = math.atan2(nx, nz); old = s.x
+        for k, x0, x1, q0, q1 in H:
+            for p in ([(x0, q0), (x0, q1)], [(x1, q1), (x1, q0)], [(x0, q1), (x1, q1)], [(x1, q0), (x0, q0)]): s.poly([P(*p[0]), P(*p[1]), P(*p[1], -depth), P(*p[0], -depth)][::-1], "trim")
+            w, h = x1 - x0, q1 - q0; s.x = old @ T(P((x0 + x1) / 2, (q0 + q1) / 2, -depth), (0, yaw, 0)); uv = [(0, 0), (1, 0), (1, 1), (0, 1)]
+            if k == "door":
+                s.poly([(-w / 2, -h / 2, .01), (w / 2, -h / 2, .01), (w / 2, h / 2, .01), (-w / 2, h / 2, .01)], "door", uv)
+                for e in (-1, 1): s.thin((e * (w / 2 - .035), 0, .05), (.07, h, .08), "frame_wood", faces="xXZ")
+                s.thin((0, h / 2 - .035, .05), (w, .07, .08), "frame_wood", faces="yZ"); s.box((0, -h / 2 - .06, .34), (w + .5, .12, .70), "slab"); s.box((0, -h / 2 - .16, .52), (w + .7, .14, 1.05), "slab")
+            else:
+                fm = "frame_wood" if k == "win" else "frame_white"; s.panes = getattr(s, "panes", -1) + 1; s.poly([(-w / 2, -h / 2, .02), (w / 2, -h / 2, .02), (w / 2, h / 2, .02), (-w / 2, h / 2, .02)], "pane", [(s.panes + .002 + u * .996, v) for u, v in uv])
+                for e in (-1, 1): s.thin((e * (w / 2 - .03), 0, .05), (.06, h, .07), fm, faces="xXZ"); s.thin((0, e * (h / 2 - .03), .05), (w, .06, .07), fm, faces="yYZ")
+                n = max(1, round(w / .62))
+                for i in range(1, n): s.thin((-w / 2 + w * i / n, 0, .05), (.05, h, .06), fm, faces="xXZ")
+                s.thin((0, h * .2, .05), (w, .045, .06), fm, faces="yYZ")
+                if k == "win":
+                    for i in range(1, 5): s.thin((0, -h / 2 + h * i / 5, .115), (w, .014, .014), "iron", faces="yYZ")
+                s.box((0, -h / 2 - .04, depth + .05), (w + .24, .08, .22), "slab", faces="xXyYZ")
+            if k != "bare": s.box((0, h / 2 + .20, depth + .25), (w + .5, .08, .56), "slab", faces="xXyYZ")   # Sunshade
+            s.x = old
+    def body(s, w, d, y0, y1, front=(), back=(), left=(), right=(), cx=0., cz=0., m="plaster"):
+        c = [(cx - w / 2, cz + d / 2), (cx + w / 2, cz + d / 2), (cx + w / 2, cz - d / 2), (cx - w / 2, cz - d / 2)]
+        for i, h in enumerate((front, right, back, left)): s.side(c[i], c[(i + 1) % 4], y0, y1, h, m)
+    def slab(s, w, d, y, cx=0., cz=0., t=.16, o=.0): s.box((cx, y + t / 2, cz), (w + o * 2, t, d + o * 2), "slab")
+    def pillar(s, x, z, y0, y1, r=.15, m="plaster"):
+        s.box((x, (y0 + y1) / 2, z), (r * 2, y1 - y0, r * 2), m, faces="xXzZ"); s.box((x, y0 + .16, z), (r * 2 + .10, .32, r * 2 + .10), "trim"); s.box((x, y1 - .09, z), (r * 2 + .12, .18, r * 2 + .12), "trim")
+    def rail(s, pts, y, m="iron", h=.95, step=.14):
+        for (x0, z0), (x1, z1) in zip(pts, pts[1:]):
+            L = math.dist((x0, z0), (x1, z1)); n = max(2, round(L / step)); yaw = math.atan2(-(z1 - z0), x1 - x0); s.box(((x0 + x1) / 2, y + h, (z0 + z1) / 2), (L + .05, .05, .06), m, rot=(0, yaw, 0)); s.box(((x0 + x1) / 2, y + .10, (z0 + z1) / 2), (L, .03, .03), m, rot=(0, yaw, 0), faces="yYzZ")
+            for i in range(n + 1): s.thin((x0 + (x1 - x0) * i / n, y + h / 2 + .05, z0 + (z1 - z0) * i / n), (.018, h - .1, .018), m, rot=(0, yaw, 0), faces="xXzZ")
+    def balusters(s, x0, x1, z, y):   # Cast concrete balustrade
+        n = round((x1 - x0) / .24); s.box(((x0 + x1) / 2, y + .88, z), (x1 - x0 + .1, .10, .20), "trim", bevel=.02); s.box(((x0 + x1) / 2, y + .06, z), (x1 - x0 + .1, .12, .18), "trim")
+        s.fine.x = s.x
+        for i in range(n): s.fine.lathe([(.035, .12), (.075, .34), (.03, .62), (.055, .83)], "trim", 6, "y", (x0 + (i + .5) * (x1 - x0) / n, y, z))
+    def flat_roof(s, w, d, y, cx=0., cz=0., par=.75, tank=True):
+        s.box((cx, y - .1, cz), (w - .1, .2, d - .1), "roof", .2, faces="Y"); s.slab(w, d, y - .16, cx, cz, .16, .28)
+        for e in (-1, 1): s.box((cx, y + par / 2, cz + e * (d / 2 - .06)), (w, par, .12), "plaster", faces="YzZ"); s.box((cx + e * (w / 2 - .06), y + par / 2, cz), (.12, par, d - .24), "plaster", faces="YxX"); s.box((cx, y + par + .03, cz + e * (d / 2 - .06)), (w + .08, .06, .22), "trim"); s.box((cx + e * (w / 2 - .06), y + par + .03, cz), (.22, .06, d), "trim")
+        if tank: s.lathe([(0, 1.62), (.25, 1.60), (.30, 1.48), (.60, 1.36), (.63, 1.28), (.63, .30), (0, .30)], "tank", 14, "y", (cx - w * .28, y, cz - d * .26)); s.box((cx - w * .28, y + .15, cz - d * .26), (1.4, .3, 1.4), "slab")
+        s.tube([(cx + w / 2 + .07, y - .1, cz + d / 2 - .5), (cx + w / 2 + .07, .1, cz + d / 2 - .5)], .045, "pipe", 6, False)
+    def tiled(s, w, d, y, H, cx=0., cz=0., o=.65, hip=0.):
+        """Pitched roof along x, with thickness, rafters' ends and a ridge."""
+        for e in (1, -1):
+            z0, y0 = e * (d / 2 + o), y - o * H / (d / 2); a, b = w / 2 + o, w / 2 + o - hip; sl = math.hypot(d / 2 + o, H + y - y0)
+            q = [(cx - a, y0, cz + z0), (cx + a, y0, cz + z0), (cx + b, y + H, cz), (cx - b, y + H, cz)]; uv = [(0, 0), (2 * a / 2.6, 0), ((a + b) / 2.6, sl / 2.6), ((a - b) / 2.6, sl / 2.6)]
+            top = [(px, py + .10, pz) for px, py, pz in q]; s.poly(top if e > 0 else top[::-1], "tiles", uv if e > 0 else uv[::-1]); s.poly(q[::-1] if e > 0 else q, "planks", [(0, 0), (3, 0), (3, 2), (0, 2)])
+            f = [q[0], q[1], top[1], top[0]]; s.poly(f if e > 0 else f[::-1], "frame_wood")
+            for sx in (-1, 1):
+                if hip: continue
+                g = [q[1], q[2], top[2], top[1]] if sx > 0 else [q[3], q[0], top[0], top[3]]; s.poly(g if e > 0 else g[::-1], "frame_wood")
+        if hip:
+            for sx in (1, -1): a, b = w / 2 + o, w / 2 + o - hip; y0 = y - o * H / (d / 2); q = [(cx + sx * a, y0 + .1, cz + d / 2 + o), (cx + sx * a, y0 + .1, cz - d / 2 - o), (cx + sx * b, y + H + .1, cz)]; s.poly(q if sx > 0 else q[::-1], "tiles", [(0, 0), (d / 2.6 + .5, 0), (d / 5.2 + .25, 2)])
+        else:
+            for sx in (1, -1): q = [(cx + sx * w / 2, y, cz + d / 2), (cx + sx * w / 2, y, cz - d / 2), (cx + sx * w / 2, y + H, cz)]; s.poly(q if sx > 0 else q[::-1], "plaster")
+        s.tube([(cx - w / 2 - o + hip, y + H + .12, cz), (cx + w / 2 + o - hip, y + H + .12, cz)], .10, "ridge", 8)
+    def plinth(s, w, d, h, cx=0., cz=0.): s.box((cx, h / 2 - .3, cz), (w + .16, h + .6, d + .16), "stone_grey", faces="xXYzZ")
+    def yard(s, w, z, gate, y=1.15):
+        """Front wall of the plot with a steel gate."""
+        g0, g1 = gate - 1.1, gate + 1.1
+        for x0, x1 in ((-w / 2, g0), (g1, w / 2)):
+            if x1 - x0 > .4: s.box(((x0 + x1) / 2, y / 2 - .2, z), (x1 - x0, y + .4, .16), "plaster", faces="xXzZ"); s.box(((x0 + x1) / 2, y + .04, z), (x1 - x0 + .06, .08, .26), "trim")
+        for x in (g0, g1, -w / 2, w / 2): s.box((x, y / 2, z), (.32, y + .5, .32), "plaster"); s.box((x, y + .30, z), (.42, .10, .42), "trim", bevel=.03)
+        for i in range(17): s.thin((g0 + .2 + i * (g1 - g0 - .4) / 16, .62, z), (.02, 1.05, .02), "gate", faces="xXzZ")
+        for yy in (.15, .62, 1.12): s.box((gate, yy, z), (g1 - g0 - .32, .045, .035), "gate")
+if group in ("house1", "house2"):
+    H1 = 3.2; P = .45
+    if group == "house1":
+        # One storey, porch on pillars, flat roof with the stair head.
+        k = House(); k.plinth(9, 7.4, P, 0, -.9); k.body(9, 7.4, P, P + H1, [("door", 3.2, 0, 1.15, 2.2), ("win", 6.8, .85, 1.7, 1.35)], [("win", 2.2, .95, 1.2, 1.2), ("win", 6.4, .95, 1.2, 1.2)], [("win", 3.6, .95, 1.4, 1.2)], [("win", 2.2, .95, 1.2, 1.2), ("win", 5.2, .95, 1.2, 1.2)], 0, -.9)
+        k.plinth(4.6, 1.7, P - .02, -2.2, 3.6); k.slab(4.8, 2.0, P + 2.62, -2.2, 3.7, .18, .1); [k.pillar(x, 4.35, P, P + 2.62) for x in (-4.3, -.1)]; k.rail([(-4.15, 4.35), (-2.1, 4.35)], P); k.flat_roof(9, 7.4, P + H1, 0, -.9); y = P + H1
+        k.body(2.6, 2.6, y, y + 2.3, [("door", 1.3, .02, .9, 1.9)], cx=2.6, cz=-2.6); k.slab(2.6, 2.6, y + 2.3, 2.6, -2.6, .14, .25); k.yard(11, 4.95, -2.1); save(k, "bld_house_a", 2.2, 24)
+        # Two storeys with a balcony over the porch.
+        k = House(); k.plinth(9, 8, P, 0, -1.4); W2 = [("win", 2.0, .9, 1.3, 1.3), ("win", 6.0, .9, 1.3, 1.3)]; B = [("win", 2.2, .95, 1.2, 1.2), ("win", 6.6, .95, 1.2, 1.2)]
+        k.body(9, 8, P, P + H1, [("win", 2.2, .85, 1.8, 1.4), ("door", 6.4, 0, 1.2, 2.25)], B, W2, W2, 0, -1.4); y = P + H1; k.slab(9, 8, y - .1, 0, -1.4, .2, .05); k.body(9, 8, y + .1, y + H1, [("winw", 2.2, .75, 2.0, 1.5), ("door", 6.4, 0, 1.2, 2.2)], B, W2, W2, 0, -1.4)
+        k.plinth(5, 2, P - .02, 1.9, 3.6); k.slab(5.0, 2.1, y - .12, 1.9, 3.65, .2, .06); [k.pillar(x, 4.45, P, y - .12, .17) for x in (-.35, 4.15)]; k.balusters(-.5, 4.3, 4.55, y + .08); k.rail([(-.5, 4.5), (-.5, 2.7)], y + .06); k.rail([(4.3, 4.5), (4.3, 2.7)], y + .06)
+        k.slab(5.2, 1.6, y + H1 - .3, 1.9, 3.3, .12, .05); k.flat_roof(9, 8, y + H1, 0, -1.4); k.yard(11, 5.6, 1.9); save(k, "bld_house_b", 2.4, 24)
+        # Village house: clay tiles, veranda on wooden posts.
+        k = House(); k.plinth(9, 8.4, .5, 0, 0); k.body(9, 6, .5, 3.3, [("win", 1.7, .8, 1.1, 1.15), ("door", 4.5, 0, 1.15, 2.1), ("win", 7.3, .8, 1.1, 1.15)], [("win", 4.5, .9, 1.1, 1.0)], [("win", 3, .9, 1.0, 1.0)], [("win", 3, .9, 1.0, 1.0)], 0, -1.2); k.tiled(9, 6, 3.3, 1.75, 0, -1.2, .55)
+        for x in (-4.2, -1.45, 1.45, 4.2): k.box((x, 1.6, 3.85), (.15, 2.2, .15), "frame_wood", faces="xXzZ"); k.box((x, .62, 3.85), (.28, .26, .28), "stone_grey")
+        k.box((0, 2.70, 3.85), (9.2, .14, .16), "frame_wood"); q = [(-4.9, 2.62, 4.35), (4.9, 2.62, 4.35), (4.9, 3.28, 1.6), (-4.9, 3.28, 1.6)]; k.poly([(a, b + .09, c) for a, b, c in q], "tiles", [(0, 0), (3.8, 0), (3.8, 1.1), (0, 1.1)]); k.poly(q[::-1], "planks", [(0, 0), (3, 0), (3, 1), (0, 1)]); k.poly([q[0], q[1], (4.9, 2.71, 4.35), (-4.9, 2.71, 4.35)], "frame_wood"); [k.poly([(e * 4.9, 2.62, 4.35), (e * 4.9, 3.28, 1.6), (e * 4.9, 3.37, 1.6), (e * 4.9, 2.71, 4.35)][::e], "frame_wood") for e in (-1, 1)]
+        k.box((-3, .72, 3.3), (1.9, .06, .8), "planks"); [k.box((-3 + a * .85, .6, 3.3 + b * .33), (.07, .25, .07), "frame_wood") for a in (-1, 1) for b in (-1, 1)]; save(k, "bld_house_c", 2.2, 24)
+    else:
+        # Narrow town house of three storeys, a balcony on every floor.
+        k = House(); k.plinth(7.6, 8.6, .3, 0, -.9); y = .3; S_ = [("win", 2.2, .9, 1.2, 1.25), ("win", 6.2, .9, 1.2, 1.25)]; B = [("win", 2, .95, 1.1, 1.2), ("win", 5.6, .95, 1.1, 1.2)]
+        k.body(7.6, 8.6, y, y + 3.2, [("winw", 2.3, .7, 2.3, 1.6), ("door", 5.9, 0, 1.2, 2.25)], B, S_, S_, 0, -.9)
+        for f in (1, 2):
+            y += 3.2; k.slab(7.6, 8.6, y - .1, 0, -.9, .2, .06); k.body(7.6, 8.6, y + .1, y + 3.2, [("door", 2.3, 0, 1.3, 2.2), ("winw", 5.7, .8, 1.7, 1.4)], B, S_, S_, 0, -.9); k.slab(4.0, 1.35, y - .08, -1.5, 4.0, .16, .04); k.rail([(-3.4, 3.4), (-3.4, 4.6), (.4, 4.6), (.4, 3.4)], y + .06, "iron" if f == 1 else "frame_white")
+        for x in (-3.65, 3.65): k.box((x, 5.1, 3.5), (.34, 9.6, .24), "trim", faces="xXzZ")
+        k.slab(4.2, 1.5, y + 2.75, -1.5, 4.0, .12, .04); k.flat_roof(7.6, 8.6, y + 3.2, 0, -.9); y += 3.2; k.body(2.4, 2.6, y, y + 2.3, [("door", 1.2, .02, .9, 1.9)], cx=1.9, cz=-3.2); k.slab(2.4, 2.6, y + 2.3, 1.9, -3.2, .14, .22); save(k, "bld_house_d", 2.6, 24)
+        # Villa: tiled main house with a round-pillared porch and a lower flat wing with a roof terrace.
+        k = House(); k.plinth(8, 8, P, -2.6, -1.2); W2 = [("win", 2.0, .9, 1.3, 1.3), ("win", 6.0, .9, 1.3, 1.3)]
+        k.body(8, 8, P, P + H1, [("winw", 2.0, .8, 1.9, 1.5), ("door", 5.4, 0, 1.4, 2.3)], W2, W2, W2[1:], -2.6, -1.2); y = P + H1; k.slab(8, 8, y - .1, -2.6, -1.2, .2, .10); k.body(8, 8, y + .1, y + 2.9, [("winw", 2.0, .8, 1.9, 1.35), ("door", 5.4, 0, 1.4, 2.15)], W2, W2, W2, -2.6, -1.2); k.tiled(8, 8, y + 2.9, 2.1, -2.6, -1.2, .7, 2.6)
+        k.plinth(5, 6, P, 3.9, -2.2); k.body(5, 6, P, y, [("winw", 2.5, .8, 2.2, 1.5)], [("win", 2.5, .95, 1.2, 1.2)], (), [("win", 3, .9, 1.5, 1.3)], 3.9, -2.2); k.slab(5, 6, y - .1, 3.9, -2.2, .2, .2); k.box((3.9, y + .11, -2.2), (5, .02, 6), "roof", .3, faces="Y"); k.balusters(1.6, 6.3, .72, y + .1); k.rail([(6.35, .7), (6.35, -5.1), (1.5, -5.1)], y + .1, "frame_white")
+        k.plinth(4.4, 2.0, P - .02, -1.2, 3.75); k.slab(4.4, 2.1, y - .12, -1.2, 3.8, .2, .08)
+        for x in (-3.1, .7): k.lathe([(.24, P), (.24, P + .18), (.17, P + .28), (.15, y - .5), (.21, y - .36), (.24, y - .12)], "trim", 14, "y", (x, 0, 4.55))
+        k.balusters(-3.3, .9, 4.7, y + .08); k.rail([(-3.3, 4.6), (-3.3, 2.9)], y + .06, "frame_white"); k.rail([(.9, 4.6), (.9, 2.9)], y + .06, "frame_white"); k.yard(14, 5.9, -1.2); save(k, "bld_house_e", 2.4, 24)
+if group == "barrier":   # Cast concrete divider, 4 m
+    k = Kit(); w = [(.30, 0), (.30, .08), (.145, .33), (.10, .84), (.08, .87)]; P = [[(-x, y, z) for x, y in w] + [(x, y, z) for x, y in w[::-1]] for z in (-1.985, -1, 0, 1, 1.985)]; k.grid(P, "barrier", flip=True)
+    for z, e in ((-1.985, 1), (1.985, -1)): k.poly([(-x, y, z) for x, y in w][::e] + [(x, y, z) for x, y in w[::-1]][::e] if e > 0 else ([(-x, y, z) for x, y in w] + [(x, y, z) for x, y in w[::-1]])[::-1], "barrier")
+    for e in (-1, 1): k.box((e * .115, .62, 0), (.03, .10, .10), "reflector")
+    save(k, "barrier", 1, 16)

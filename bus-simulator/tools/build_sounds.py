@@ -2,7 +2,7 @@
 Loops are built with circular FFT filtering, so they repeat without a seam."""
 import sys, wave, numpy as np
 from pathlib import Path
-OUT = Path(sys.argv[1]); WHAT = sys.argv[2:] or ["engine", "air", "road", "horn", "people", "place", "traffic"]; SR = 32000; TAU = 2 * np.pi
+OUT = Path(sys.argv[1]); WHAT = sys.argv[2:] or ["engine", "air", "road", "horn", "people", "place", "traffic", "key"]; SR = 32000; TAU = 2 * np.pi
 R = np.random.default_rng(7)
 
 def save(name, x, peak=.8, loop=True):
@@ -180,3 +180,12 @@ if "traffic" in WHAT:
     save("car_petrol", engine(2100, .5, 4, pipe=P4, block=B4, clatter=.14, rough=.05, intake=.3), .7); save("bike", engine(2300, .6, 1, pipe=[(75, .04, 1), (150, .03, .9), (260, .02, .6), (520, .01, .4), (900, .006, .2)], block=B4, clatter=.25, rough=.1), .8)
     save("auto", engine(2700, .6, 1, pipe=[(140, .02, .8), (310, .016, 1), (620, .01, .7), (1150, .006, .5), (1900, .003, .3)], block=B4, clatter=.4, rough=.16), .75); save("truck", engine(1500, .8, 6, pipe=D_PIPE, block=D_BLOCK, clatter=.5), .85)
     save("tractor", engine(1250, .8, 3, pipe=[(55, .06, 1), (110, .045, 1), (190, .03, .8), (340, .016, .5), (640, .008, .3)], block=D_BLOCK, clatter=.55, rough=.2), .85)
+
+if "key" in WHAT:
+    n = int(SR * .75); t = np.arange(n) / SR; x = np.zeros(n)
+    for at, a in ((0, .5), (.09, .8), (.17, 1)): c = thump(.10, [(2600, .006, 1), (4100, .004, .8), (1500, .008, .6)], .5) * a; i = int(at * SR); x[i:i + len(c)] += c   # The blade slides in past the pins
+    for q in range(9): f = R.uniform(4200, 8200); i = int(R.uniform(.05, .5) * SR); m = n - i; x[i:] += R.uniform(.10, .28) * np.sin(TAU * f * t[:m]) * np.exp(-t[:m] / R.uniform(.02, .07))   # Ring and tag
+    save("key_in", x, .6, False); save("key_turn", np.concatenate([thump(.07, [(1900, .006, 1), (3100, .004, .7), (800, .008, .8)], .5), thump(.12, [(1300, .008, 1), (2700, .004, .6)], .4) * .6]), .55, False)
+    n = int(SR * 1.5); t = np.arange(n) / SR; x = np.zeros(n)
+    for i in range(3): k = int(i * .42 * SR); m = n - k; u = t[:m]; x[k:] += (np.sin(TAU * 1046 * u) + .35 * np.sin(TAU * 2093 * u) + .12 * np.sin(TAU * 3140 * u)) * np.exp(-u / .16) * np.minimum(1, u / .004)
+    save("chime", x, .5, False)

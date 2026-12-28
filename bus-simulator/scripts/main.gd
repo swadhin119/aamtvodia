@@ -11,9 +11,10 @@ const CRASH_FINE := 100
 const SECONDS_PER_PASSENGER := 0.2
 const LOOKS := [["Day", "day"], ["Sunset", "sunset"], ["Night", "night"], ["Rain", "rain"], ["Night rain", "night_rain"], ["Day and night", "day"]]
 ## How far the on-screen wheel turns and how far the phone tilts to full lock, in degrees.
-const WHEEL_LOCK := [380.0, 270.0, 190.0]
-const TILT_LOCK := [42.0, 32.0, 23.0]
+const WHEEL_LOCK := [230.0, 150.0, 105.0]
+const TILT_LOCK := [36.0, 26.0, 18.0]
 enum {WHEEL, BUTTONS, TILT}
+enum {KEY, AUTO}                   ## options["start"]
 const LEVELS := ["Low", "Medium", "High", "Ultra"]
 
 var missions: Array = []
@@ -22,7 +23,7 @@ var coins := 0
 var owned: Array = ["city"]
 var selected := "city"
 var paints := {}
-var options := {"quality": 1, "sound": true, "fps": false, "language": "en", "look": 0, "horn": 0, "name": "", "steer": 0, "sense": 1}
+var options := {"quality": 1, "sound": true, "fps": false, "language": "en", "look": 0, "horn": 0, "name": "", "steer": 0, "sense": 1, "start": 0}
 
 var world: BusWorld
 var sky: SkyRig
@@ -65,6 +66,9 @@ var _was_dark := false
 var _signal_buttons := {}
 var _wheel: SteeringWheel
 var _tilt := 0.0
+var _starting_up := false          ## From taking the seat until the handbrake is released
+var _steps: PanelContainer
+var _step: Label
 var _bay: MeshInstance3D
 var _tell := 0.0                   ## Until the next position packet
 var _moved_at_once := false
@@ -140,6 +144,8 @@ func _notification(what: int) -> void:
 		toggle_pause()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and not event.is_pressed() and event.keycode == KEY_K and is_instance_valid(bus) and bus.key == 2:
+		_key_pressed(false)
 	if event is InputEventScreenDrag and not _wheel.holds(event.index) and not _on_control(event.position):
 		camera.drag(event.relative)
 	if not event is InputEventKey or not event.is_pressed() or event.is_echo() or stage in [Stage.MENU, Stage.DONE] or busy:
@@ -148,6 +154,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_C: camera.next_mode()
 		KEY_R: recover()
 		KEY_M: toggle_map()
+		KEY_K: _key_pressed(true)
+		KEY_P: bus.set_parking(not bus.parking)
 		KEY_L: bus.set_headlights(not bus.headlights)
 		KEY_Q: bus.set_signal(-1)
 		KEY_E: bus.set_signal(1)
@@ -189,6 +197,8 @@ func _spawn(at: Transform3D, cars: int) -> void:
 	bus.setup(world, bus_spec(selected))
 	bus.place(at)
 	bus.crashed.connect(_on_crash)
+	bus.refused.connect(func(why: String) -> void:
+		toast(tr({"engine": "Start the engine first", "parking": "Release the handbrake (P)", "door": "Wait until the door is closed"}[why])))
 	bus.set_headlights(sky.is_dark())
 	bus.set_probe(SkyRig.QUALITY[sky.quality]["probe"])
 	var vp := SubViewport.new()
@@ -257,8 +267,16 @@ func _begin(s: Stage, at: Transform3D, cars: int, look: String, foggy: bool) -> 
 	camera.snap()
 	_hud.visible = s != Stage.MENU
 	_menu.visible = s == Stage.MENU
+	camera.at_key = false
+	_starting_up = false
 	if s != Stage.MENU:
-		bus.start_engine()
+		if int(options["start"]) == KEY:
+			bus.park_up()
+			_starting_up = true
+			camera.set_mode(FollowCamera.Mode.COCKPIT)
+			camera.at_key = true
+		else:
+			bus.start_engine()
 	_cover.visible = false
 	busy = false
 
@@ -454,7 +472,7 @@ func toggle_map() -> void:
 	if _map_screen.visible:
 		bus.release_all()
 		_big.centre = Vector2(bus.global_position.x, bus.global_position.z)
-		_big.scale_ = 0.42
+		_big.scale_ = 0.3
 
 func _clock(s: float) -> String:
 	var t := maxi(0, ceili(s))
@@ -475,6 +493,41 @@ func _build_bay() -> void:
 	add_child(_bay)
 
 # --- HUD -------------------------------------------------------------------
+
+## One button does it all: key in, hold for the starter, and off again when standing.
+func _key_pressed(on: bool) -> void:
+	if not is_instance_valid(bus):
+		return
+	if not on:
+		if bus.key == 2:
+			bus.turn_key(1)
+	elif bus.key == 0:
+		bus.turn_key(1)
+	elif not bus.train.running:
+		bus.turn_key(2)
+	elif absf(bus.current_speed_kmh) < 2.0:
+		bus.turn_key(0)
+	else:
+		toast(tr("Stop the bus first"))
+
+func _show_steps() -> void:
+	var k: HoldButton = _hud.get_node("key")
+	var p: HoldButton = _hud.get_node("parking")
+	k.set_caption("KEY" if bus.key == 0 else "STOP" if bus.train.running else "START")
+	var n := 1 if bus.key == 0 else 2 if not bus.train.running else 3 if bus.parking else 0
+	k.glow = n in [1, 2]
+	p.glow = n == 3
+	p.tint = Color(0.6, 0.10, 0.08, 0.75) if bus.parking else Color(0.05, 0.08, 0.13, 0.5)
+	_steps.visible = n > 0
+	if n > 0:
+		_step.text = "%d / 3   %s" % [n, tr(["Turn the key: tap KEY", "Hold START until the engine runs", "Release the handbrake: tap P"][n - 1])]
+	elif _starting_up:
+		_starting_up = false
+		camera.at_key = false
+		if camera.mode == FollowCamera.Mode.COCKPIT:
+			camera.set_mode(FollowCamera.Mode.CHASE)
+			camera.snap()
+		toast(tr("Ready. Have a safe trip!"))
 
 func toast(text: String) -> void:
 	_toast.text = text
@@ -499,6 +552,7 @@ func _process(delta: float) -> void:
 	_steer(delta)
 	if not _hud.visible:
 		return
+	_show_steps()
 	_toast_time -= delta
 	_toast.modulate.a = clampf(_toast_time * 2.0, 0.0, 1.0)
 	_speed.text = str(roundi(absf(bus.current_speed_kmh)))
@@ -583,6 +637,16 @@ func _build_ui() -> void:
 	_hold("BRAKE", Vector2(1, 1), Vector2(-320, -144), Vector2(140, 120), "brake", Color(0.6, 0.10, 0.08, 0.6), 28)
 	_hold("GO", Vector2(1, 1), Vector2(-164, -204), Vector2(140, 180), "accelerate", Color(0.08, 0.5, 0.24, 0.6), 38)
 	_hold("HORN", Vector2(1, 1), Vector2(-320, -226), Vector2(140, 70), "horn")
+	_hold("P", Vector2(1, 1), Vector2(-320, -308), Vector2(140, 70), "parking", Color(0.05, 0.08, 0.13, 0.5), 38)
+	_hold("KEY", Vector2(1, 1), Vector2(-164, -308), Vector2(140, 92), "key", Color(0.10, 0.20, 0.34, 0.75), 30)
+	_steps = Ui.panel(Color(0.05, 0.07, 0.11, 0.88), 18, 8)
+	_step = Ui.label("", 28, Ui.AMBER)
+	_steps.add_child(_step)
+	_steps.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	_steps.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_steps.offset_top = -92
+	_steps.offset_bottom = -36
+	_hud.add_child(_steps)
 	for item: Array in [["<<", -1, 24.0], [">>", 1, 180.0]]:
 		var s := Ui.button(item[0], func() -> void: bus.set_signal(item[1]), Ui.GLASS, 24)
 		s.size = Vector2(140, 48)
@@ -689,7 +753,14 @@ func _hold(caption: String, anchor: Vector2, at: Vector2, s: Vector2, action: St
 	b.name = action
 	_pin(b, anchor, at)
 	b.changed.connect(func(on: bool) -> void:
-		if is_instance_valid(bus):
+		if not is_instance_valid(bus):
+			return
+		if action == "key":
+			_key_pressed(on)
+		elif action == "parking":
+			if on:
+				bus.set_parking(not bus.parking)
+		else:
 			bus.set_touch_action(action, on))
 
 func _clear_dialog() -> void:
@@ -887,7 +958,7 @@ func _page_garage(col: VBoxContainer) -> void:
 	tools.add_child(Ui.label("%s: %d km/h" % [tr("Top speed"), int(spec["max_speed_kmh"])], 24, Ui.GREEN))
 	var c := Color(spec["color"])
 	var sliders: Array[HSlider] = []
-	for item: Array in [["Colour", c.h], ["Shade", c.s], ["Brightness", c.v], ["Metallic", spec.get("metallic", 0.6)]]:
+	for item: Array in [["Colour", c.h], ["Shade", c.s], ["Brightness", c.v], ["Metallic", spec.get("metallic", 0.6)], ["Gloss", spec.get("gloss", 0.75)]]:
 		tools.add_child(Ui.label(item[0], 22))
 		var s := HSlider.new()
 		s.max_value = 1.0
@@ -899,8 +970,8 @@ func _page_garage(col: VBoxContainer) -> void:
 	for s in sliders:
 		s.value_changed.connect(func(_v: float) -> void:
 			var n := Color.from_hsv(minf(sliders[0].value, 0.999), sliders[1].value, sliders[2].value)
-			paints[selected] = {"color": n.to_html(false), "metallic": sliders[3].value}
-			bus.paint(n, Color(spec["accent"]), sliders[3].value))
+			paints[selected] = {"color": n.to_html(false), "metallic": sliders[3].value, "gloss": sliders[4].value}
+			bus.paint(n, Color(spec["accent"]), sliders[3].value, sliders[4].value))
 		s.drag_ended.connect(func(_c: bool) -> void: _save())
 	p.add_child(tools)
 	mid.add_child(p)
@@ -925,7 +996,7 @@ func choose_bus(id: String) -> void:
 	selected = id
 	_save()
 	var s := bus_spec(id)
-	bus.paint(Color(s["color"]), Color(s["accent"]), s["metallic"])
+	bus.paint(Color(s["color"]), Color(s["accent"]), s["metallic"], s.get("gloss", 0.75))
 	if stage == Stage.MENU:
 		_page("garage")
 
@@ -962,10 +1033,10 @@ func _page_settings(col: VBoxContainer) -> void:
 		hb.custom_minimum_size.x = 130
 		h.add_child(hb)
 	list.add_child(h)
-	for item: Array in [["Steering", "steer", ["Wheel", "Buttons", "Tilt"]], ["Sensitivity", "sense", ["Low", "Medium", "High"]]]:
+	for item: Array in [["Steering", "steer", ["Wheel", "Buttons", "Tilt"]], ["Sensitivity", "sense", ["Low", "Medium", "High"]], ["Starting", "start", ["Key", "Auto"]]]:
 		var sr := Ui.row(10)
 		sr.add_child(_wide(item[0]))
-		for i in 3:
+		for i in item[2].size():
 			var sb := Ui.button(item[2][i], func() -> void:
 				options[item[1]] = i
 				apply_steering()

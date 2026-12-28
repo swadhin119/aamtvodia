@@ -64,6 +64,54 @@
       "required_bus": "Any Coach",
       "enabled": true,
       "time": "night"
+    },
+    {
+      "id": "IN-ISL-005",
+      "name": "Island Sea Bridge Run",
+      "region": "India",
+      "start": "Harbour City Centre",
+      "destination": "Island Market",
+      "passengers": 26,
+      "time_limit_minutes": 26,
+      "reward": 1700,
+      "difficulty": "Medium",
+      "weather": "Clear",
+      "traffic": "Normal",
+      "required_bus": "Any Coach",
+      "enabled": true,
+      "time": "sunset"
+    },
+    {
+      "id": "IN-KON-006",
+      "name": "Konark Coast Special",
+      "region": "India",
+      "start": "Puri Bus Stand",
+      "destination": "Konark Bus Stand",
+      "passengers": 30,
+      "time_limit_minutes": 24,
+      "reward": 1600,
+      "difficulty": "Easy",
+      "weather": "Clear",
+      "traffic": "Normal",
+      "required_bus": "Any Coach",
+      "enabled": true,
+      "time": "day"
+    },
+    {
+      "id": "IN-DRB-007",
+      "name": "Daringbadi Hill Service",
+      "region": "India",
+      "start": "Alpine Village",
+      "destination": "Daringbadi",
+      "passengers": 20,
+      "time_limit_minutes": 45,
+      "reward": 2600,
+      "difficulty": "Hard",
+      "weather": "Fog",
+      "traffic": "Light",
+      "required_bus": "Any Coach",
+      "enabled": true,
+      "time": "day"
     }
   ]
 }

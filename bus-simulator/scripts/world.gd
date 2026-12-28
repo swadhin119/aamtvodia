@@ -1,11 +1,11 @@
 class_name BusWorld
 extends Node3D
-## The 4.8 km open map. Only chunks near the bus exist: they are parsed on worker threads,
+## The 7.2 km open map. Only chunks near the bus exist: they are parsed on worker threads,
 ## added a piece per frame, and freed again once the bus has left them behind.
 
 const DIR := "res://assets/world/"
-const RANGES := {"tuft": 130.0, "bush": 175.0, "rail": 330.0, "boulder": 220.0, "lamp": 420.0, "pool": 420.0, "pothole": 150.0, "busstop": 420.0}
-const SOLID := {"lamp": Vector3(0.3, 6, 0.3), "rail": Vector3(0.25, 2, 4), "busstop": Vector3(10.4, 3, 2.8),
+const RANGES := {"tuft": 130.0, "bush": 175.0, "rail": 330.0, "boulder": 220.0, "lamp": 420.0, "pool": 420.0, "pothole": 150.0, "decal": 130.0, "barrier": 330.0, "busstop": 420.0}
+const SOLID := {"lamp": Vector3(0.3, 6, 0.3), "rail": Vector3(0.25, 2, 4), "barrier": Vector3(0.6, 2.4, 4), "busstop": Vector3(10.4, 3, 2.8),
 	"tree_broad_a": Vector3(0.7, 5, 0.7), "tree_broad_b": Vector3(0.6, 5, 0.6), "tree_pine_a": Vector3(0.8, 6, 0.8), "tree_pine_b": Vector3(0.6, 6, 0.6), "tree_palm": Vector3(0.6, 6, 0.6), "boulder": Vector3(1.6, 1.6, 1.6)}
 
 class Chunk:
@@ -19,10 +19,10 @@ class Chunk:
 	var ready := false
 
 var data: Dictionary
-var half := 2400.0
+var half := 3600.0
 var size := 240.0
 var step := 8.0
-var grid := 601
+var grid := 901
 var heights: PackedFloat32Array
 var kinds: PackedByteArray
 var edges: Array = []
@@ -87,11 +87,12 @@ func _init() -> void:
 			_out[side[0]].append(side[1])
 
 func _ready() -> void:
-	_loaded = Image.create(20, 20, false, Image.FORMAT_R8)
+	var across := roundi(half * 2.0 / size)
+	_loaded = Image.create(across, across, false, Image.FORMAT_R8)
 	if Mats.loaded_map == null:
 		Mats.loaded_map = ImageTexture.create_from_image(_loaded)
 	for n: String in protos:
-		if n != "pothole" and not n.begins_with("person"):
+		if n not in ["pothole", "decal"] and not n.begins_with("person"):
 			Mats.mesh(n)
 	_build_far()
 
@@ -128,6 +129,10 @@ func surface(x: float, z: float) -> float:
 		return road_height(x, z)
 	if d < e["half"] + e["walk"]:
 		return road_height(x, z) + 0.16
+	if e["walk"] == 0.0 and d < e["half"] + 5.0:   # The shoulder slopes away to the open ground.
+		var out: float = d - e["half"]
+		var bank := road_height(x, z) - (out * 0.055 if out < 1.85 else 0.10 + (out - 1.85) * 0.06)
+		return lerpf(bank, maxf(ground(x, z), bank - 0.1), clampf((out - 3.2) / 1.8, 0.0, 1.0))
 	return maxf(ground(x, z), road_height(x, z) - 0.28 if d < e["half"] + 3.0 else -99.0)
 
 ## Surface with potholes: what a single tyre feels.
@@ -372,29 +377,44 @@ func _parse(ch: Chunk) -> void:
 	var where: Array = data["index"]["%d,%d" % [ch.key.x, ch.key.y]]
 	var f := FileAccess.open(DIR + "chunks.bin", FileAccess.READ)
 	f.seek(int(where[0]))
+	var raw := f.get_buffer(int(where[1])).decompress(int(where[2]), FileAccess.COMPRESSION_DEFLATE)
+	var at := 0
 	var names: Array = data["kinds"]
-	for i in f.get_32():
-		var kind: String = names[f.get_32()]
-		var nv := f.get_32()
-		var ni := f.get_32()
-		var xyz := f.get_buffer(nv * 12).to_float32_array()
+	at += 4
+	for i in raw.decode_u32(0):
+		var kind: String = names[raw.decode_u32(at)]
+		var nv := raw.decode_u32(at + 4)
+		var ni := raw.decode_u32(at + 8)
+		at += 12
 		var v := PackedVector3Array()
 		v.resize(nv)
+		var uv := PackedVector2Array()
+		uv.resize(nv)
 		var nrm := PackedVector3Array()
 		nrm.resize(nv)
 		nrm.fill(Vector3.UP)
+		var k := (size + 16.0) / 65535.0
 		for q in nv:
-			v[q] = Vector3(xyz[q * 3], xyz[q * 3 + 1], xyz[q * 3 + 2])
-		ch.parts.append(["mesh", "kerb" if kind == "concrete" else kind, _arrays(v, nrm, f.get_buffer(ni * 4).to_int32_array())])
-	for i in f.get_32():
-		var nm: String = protos[f.get_32()]
-		var cnt := f.get_32()
-		var d := f.get_buffer(cnt * 32).to_float32_array()
+			v[q] = Vector3(raw.decode_u16(at + q * 2) * k - 8.0, raw.decode_float(at + nv * 4 + q * 4), raw.decode_u16(at + nv * 2 + q * 2) * k - 8.0)
+			uv[q] = Vector2(raw.decode_half(at + nv * 8 + q * 2), raw.decode_half(at + nv * 10 + q * 2))
+		at += nv * 12
+		var idx := PackedInt32Array()
+		idx.resize(ni)
+		for q in ni:
+			idx[q] = raw.decode_u16(at + q * 2)
+		at += ni * 2
+		ch.parts.append(["mesh", "kerb" if kind == "concrete" else kind, _arrays(v, nrm, idx, PackedColorArray(), uv)])
+	at += 4
+	for i in raw.decode_u32(at - 4):
+		var nm: String = protos[raw.decode_u32(at)]
+		var cnt := raw.decode_u32(at + 4)
+		var d := raw.slice(at + 8, at + 8 + cnt * 32).to_float32_array()
+		at += 8 + cnt * 32
 		if nm.begins_with("person"):
 			for q in cnt:
 				ch.people.append_array([d[q * 8], d[q * 8 + 1], d[q * 8 + 2], d[q * 8 + 3], fposmod(d[q * 8] * 0.371 + d[q * 8 + 2] * 0.713, 1.0)])
 			continue
-		var split := RANGES.has(nm) and nm not in ["lamp", "busstop"]
+		var split := RANGES.has(nm) and nm not in ["lamp", "busstop"] or nm.begins_with("bld_house") or nm.begins_with("bld_apart")
 		var keep := density if nm in ["tuft", "bush"] else 1.0
 		var bufs := {}
 		var pools := PackedFloat32Array()
@@ -413,13 +433,20 @@ func _parse(ch: Chunk) -> void:
 				pools.append_array(PackedFloat32Array([b.x.x, 0, b.z.x, p.x, 0, 1, 0, p.y, b.x.z, 0, b.z.z, p.z, 1, 1, 1, 1]))
 			if SOLID.has(nm) or nm.begins_with("bld") or nm == "temple":
 				ch.solids.append([nm, Transform3D(b, Vector3(d[o], d[o + 1], d[o + 2]))])
+		var bars := nm.begins_with("bld_house") or nm.begins_with("bld_apart")
+		if bars:   # Railings and window bars go by quarters of the chunk, so that only near ones are drawn.
+			var all := PackedFloat32Array()
+			for bucket: int in bufs:
+				ch.parts.append(["many", nm + "_fine", bufs[bucket]])
+				all.append_array(bufs[bucket])
+			bufs = {0: all}
 		for bucket: int in bufs:
 			ch.parts.append(["many", nm, bufs[bucket]])
 		if not pools.is_empty():
 			ch.parts.append(["many", "pool", pools])
 	ch.parts.append(["mesh", "terrain", _terrain(ch.key.x * int(size / step), ch.key.y * int(size / step), int(size / step), 1)])
 
-func _arrays(v: PackedVector3Array, n: PackedVector3Array, i: PackedInt32Array, c := PackedColorArray()) -> Array:
+func _arrays(v: PackedVector3Array, n: PackedVector3Array, i: PackedInt32Array, c := PackedColorArray(), uv := PackedVector2Array()) -> Array:
 	var a := []
 	a.resize(Mesh.ARRAY_MAX)
 	a[Mesh.ARRAY_VERTEX] = v
@@ -427,6 +454,8 @@ func _arrays(v: PackedVector3Array, n: PackedVector3Array, i: PackedInt32Array, 
 	a[Mesh.ARRAY_INDEX] = i
 	if not c.is_empty():
 		a[Mesh.ARRAY_COLOR] = c
+	if not uv.is_empty():
+		a[Mesh.ARRAY_TEX_UV] = uv
 	return a
 
 func _terrain(x0: int, z0: int, cells: int, stride: int) -> Array:
@@ -465,22 +494,29 @@ func _attach(ch: Chunk, part: Array) -> void:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
-	mm.mesh = _decal(nm, Vector2(17, 13) if nm == "pool" else Vector2(2.5, 2.5)) if nm in ["pool", "pothole"] else Mats.mesh(nm)
+	mm.mesh = _decal(nm, Vector2(17, 13) if nm == "pool" else Vector2(2.5, 2.5)) if nm in ["pool", "pothole"] else _decal(nm, Vector2.ONE, 4) if nm == "decal" else _fine(nm) if nm.ends_with("_fine") else Mats.mesh(nm)
 	mm.instance_count = buf.size() / 16
 	mm.buffer = buf
 	var node := MultiMeshInstance3D.new()
 	node.multimesh = mm
-	if nm in ["pool", "pothole", "tuft", "rail", "boulder"]:
+	if nm in ["pool", "pothole", "decal", "tuft", "rail", "boulder"] or nm.ends_with("_fine"):
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if RANGES.has(nm):
 		node.visibility_range_end = RANGES[nm]
+	elif nm.ends_with("_fine"):
+		node.visibility_range_end = radius * 0.42
 	ch.root.add_child(node)
 
+static func _fine(nm: String) -> Mesh:
+	Mats.mesh(nm.trim_suffix("_fine"))
+	return Mats._meshes[nm]
+
 ## Flat ground decal: lamp glow or pothole.
-func _decal(nm: String, extent: Vector2) -> Mesh:
+func _decal(nm: String, extent: Vector2, cuts := 0) -> Mesh:
 	if not Mats._meshes.has(nm):
 		var q := PlaneMesh.new()
 		q.size = extent
+		q.subdivide_depth = cuts
 		q.material = Mats.get_mat(nm)
 		Mats._meshes[nm] = q
 	return Mats._meshes[nm]
@@ -505,7 +541,7 @@ func _solidify(ch: Chunk) -> void:
 ## Coarse terrain, simple building boxes and water beyond the streamed area: three draw calls.
 func _build_far() -> void:
 	var far := ArrayMesh.new()
-	far.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _terrain(0, 0, 100, 6))
+	far.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _terrain(0, 0, 150, 6))
 	far.surface_set_material(0, Mats.get_mat("terrain_far"))
 	var mi := MeshInstance3D.new()
 	mi.mesh = far
@@ -514,7 +550,7 @@ func _build_far() -> void:
 	add_child(mi)
 	_water = MeshInstance3D.new()
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(14000, 14000)
+	plane.size = Vector2(16000, 16000)
 	plane.material = Mats.get_mat("water")
 	_water.mesh = plane
 	_water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -528,31 +564,16 @@ func _build_far() -> void:
 	lake.position = Vector3(l[0], l[2], l[1])
 	add_child(lake)
 	var buf := PackedFloat32Array()
-	var f := FileAccess.open(DIR + "chunks.bin", FileAccess.READ)
-	for key: String in data["index"]:
-		f.seek(int(data["index"][key][0]))
-		var k := key.split(",")
-		var o := _origin(Vector2i(int(k[0]), int(k[1])))
-		for i in f.get_32():
-			f.get_32()
-			var nv := f.get_32()
-			var ni := f.get_32()
-			f.seek(f.get_position() + nv * 12 + ni * 4)
-		for i in f.get_32():
-			var nm: String = protos[f.get_32()]
-			var cnt := f.get_32()
-			if not nm.begins_with("bld"):
-				f.seek(f.get_position() + cnt * 32)
-				continue
-			var d := f.get_buffer(cnt * 32).to_float32_array()
-			var ext := Mats.mesh(nm).get_aabb().size - Vector3(1.4, 0, 1.6)
-			if nm == "bld_tower_a":
-				ext.y = 80.0
-			for q in cnt:
-				var b := Basis(Vector3.UP, d[q * 8 + 3])
-				var dim := 0.5 if nm.begins_with("bld_tower") else 1.0
-				buf.append_array(PackedFloat32Array([b.x.x * ext.x, 0, b.z.x * ext.z, o.x + d[q * 8], 0, ext.y, 0, d[q * 8 + 1] + ext.y * 0.5, b.x.z * ext.x, 0, b.z.z * ext.z, o.z + d[q * 8 + 2],
-					d[q * 8 + 5] * dim, d[q * 8 + 6] * dim, d[q * 8 + 7] * dim, 1.0]))
+	var all := FileAccess.get_file_as_bytes(DIR + "far.bin").to_float32_array()
+	for q in range(0, all.size(), 9):
+		var nm: String = protos[int(all[q])]
+		var ext := Mats.mesh(nm).get_aabb().size - Vector3(1.4, 0, 1.6)
+		if nm == "bld_tower_a":
+			ext.y = 80.0
+		var b := Basis(Vector3.UP, all[q + 4])
+		var dim := 0.5 if nm.begins_with("bld_tower") else 1.0
+		buf.append_array(PackedFloat32Array([b.x.x * ext.x, 0, b.z.x * ext.z, all[q + 1], 0, ext.y, 0, all[q + 2] + ext.y * 0.5, b.x.z * ext.x, 0, b.z.z * ext.z, all[q + 3],
+			all[q + 6] * dim, all[q + 7] * dim, all[q + 8] * dim, 1.0]))
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true

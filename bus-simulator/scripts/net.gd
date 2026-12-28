@@ -14,7 +14,7 @@ enum {OFF, OPENING, OPEN}
 enum {STATE = 1, INFO = 2, BYE = 3}
 
 const MAGIC := 0xB5
-const VERSION := 1
+const VERSION := 2
 const MAX_PLAYERS := 8
 const PORT := 24690
 const BEACON_PORT := 24691

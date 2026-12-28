@@ -8,6 +8,11 @@ signal changed(pressed: bool)
 var caption := ""
 var tint := Color(0.05, 0.08, 0.13, 0.6)
 var font_px := 24
+var glow := false:      ## Pulses, to show what to press next
+	set(v):
+		if v != glow:
+			glow = v
+			queue_redraw()
 var _fingers := {}
 
 func _init(p_caption := "", p_size := Vector2(120, 120), p_tint := Color(0.05, 0.08, 0.13, 0.6), px := 24) -> void:
@@ -57,8 +62,19 @@ func _notify() -> void:
 	queue_redraw()
 	changed.emit(is_held())
 
+func set_caption(t: String) -> void:
+	if t != caption:
+		caption = t
+		queue_redraw()
+
+func _process(_delta: float) -> void:
+	if glow:
+		queue_redraw()
+
 func _draw() -> void:
 	var c := tint.lightened(0.35) if is_held() else tint
+	if glow and not is_held():
+		c = tint.lerp(Color(0.95, 0.62, 0.05, 0.9), 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.007))
 	var s := Ui.box(c, 22)
 	s.set_border_width_all(2)
 	s.border_color = Color(1, 1, 1, 0.45)

@@ -8,6 +8,8 @@ var target: BusController
 var world: BusWorld
 var mode := Mode.CHASE
 var showroom := false
+var at_key := false         ## Leaning towards the ignition lock
+var _lean := 0.0
 var look := Vector2.ZERO
 var _idle := 0.0
 var _yaw := 0.0
@@ -74,7 +76,11 @@ func _process(delta: float) -> void:
 			var buzz := 0.0005 * (1.0 - clampf((target.train.rpm - 650.0) / 700.0, 0.0, 0.8)) + 0.0009 * clampf(v / 22.0, 0.0, 1.0) + target.jolt * 0.002
 			var tremble := Vector3(sin(_time * 61.0), sin(_time * 73.0 + 1.0) * 1.4, 0.0) * buzz
 			var turn := clampf(target.steer_angle, -0.6, 0.6) * -0.22
-			global_transform = t * b.transform * Transform3D(Basis.from_euler(Vector3(-0.21 + look.y + _head.z * 0.35, 0.10 + look.x + turn, -target._body.rotation.z * 0.5)), BusController.EYE + _head + tremble)
+			_lean = move_toward(_lean, float(at_key), delta * 1.8)
+			var k := smoothstep(0.0, 1.0, _lean)
+			fov = lerpf(62.0, 46.0, k)
+			turn -= 0.30 * k
+			global_transform = t * b.transform * Transform3D(Basis.from_euler(Vector3(-0.21 - 0.29 * k + look.y + _head.z * 0.35, 0.10 + look.x + turn, -target._body.rotation.z * 0.5)), BusController.EYE + _head + tremble)
 		Mode.TOP:
 			global_position = t.origin + Vector3(0, 46, 0) - t.basis.z * 8.0
 			look_at(t.origin - t.basis.z * 8.0, -t.basis.z)

@@ -3,12 +3,13 @@
 Godot 4.8 (Standard) + GDScript, Android ke liye.
 
 ## Game
-- 4.8 x 4.8 km open map, 38 km se zyada sadak: temple city, harbour city, samudra kinara, bay bridge, highway aur alpine pahad
+- 7.2 x 7.2 km open map, 70 km se zyada sadak, 21 stop: temple city, harbour city, Sambalpur, Puri, Konark, samundar paar ka tapu, sea bridge, highway aur pahadi gaon
 - Sirf bus ke aas-paas ka map load rehta hai. Aage badhne par peeche ka hissa hat jata hai, wapas aane par phir ban jata hai
-- 4 missions + Free Drive (din, shaam, raat, baarish, ya chalta hua din-raat)
+- 7 missions + Free Drive (din, shaam, raat, baarish, ya chalta hua din-raat)
 - Hare bay mein ruko, passengers chadhao, phir time ke andar destination pahuncho. Takkar par ₹100 fine
+- Chalane se pehle: chabi (KEY) dabao, START dabaye rakho jab tak engine chalu ho, phir handbrake (P) chhodo. Settings > Starting > Auto se ye seedha ho jata hai
 - Full map par stop dabao to GPS route ban jata hai; minimap aur cockpit screen par bhi dikhta hai
-- Garage: 2 buses, apna rang aur metallic paint. Kamai se `High Torque Coach` lo, usse Alpine mission khulta hai
+- Garage: 2 buses, apna rang, metallic aur gloss paint. Kamai se `High Torque Coach` lo, usse Alpine mission khulta hai
 - Multiplayer: 8 log tak ek hi map par, ek hi Wi-Fi/hotspot se ya internet room code se
 - English / Hindi, graphics Low / Medium / High / Ultra, FPS counter
 
@@ -18,6 +19,8 @@ Godot 4.8 (Standard) + GDScript, Android ke liye.
 | Steering wheel ghumao (Settings mein Buttons ya Tilt bhi) | A / D ya Left / Right |
 | GO | W / Up |
 | BRAKE (rukne ke baad reverse) | S / Down |
+| KEY / START / STOP (engine) | K |
+| P (handbrake) | P |
 | View / Reset / Lights / Pause | C / R / L / Esc |
 | Minimap dabao = full map | M |
 | Screen par ungli ghumao = idhar-udhar dekho | |
@@ -51,6 +54,6 @@ Play Store ke liye apna release keystore banao aur sambhal ke rakho.
 - `tools/`: models (Blender 4), textures aur map banane wali scripts; `coach_high_poly.blend` source model hai
 - `tests/`: touch input se poora game khelne wale tests
 
-      godot --headless --fixed-fps 60 --path . res://tests/drive_test.tscn -- ui   # ya physics, people, stream, 0, 1, 2, 3; multiplayer test `drive_test.gd` ke upar likha hai
+      godot --headless --fixed-fps 60 --path . res://tests/drive_test.tscn -- ui   # ya physics, people, stream, 0 se 6; multiplayer test `drive_test.gd` ke upar likha hai
 
 Gaadiyan aur buildings code se bante hain. Sadak, zameen, deewar, asmaan, ped aur zyada tar engine/ambience sounds asli CC0 scans aur recordings hain: list aur missing assets `assets/CREDITS.md` mein. Font Rajdhani hai (SIL Open Font License, `assets/fonts/OFL.txt`).

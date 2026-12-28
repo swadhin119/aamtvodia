@@ -149,6 +149,9 @@ if what == "cockpit":
         for i in range(3): w.box((s * (.10 + .0 * i), -.012 + i * .012, .009), (.016, .008, .005), "black")
     wheel = w.obj("steering", 40)
     n = Kit(); n.poly([(-.0028, -.012, 0), (.0028, -.012, 0), (.0010, .078, 0), (-.0010, .078, 0)], "led_red"); n.lathe([(.009, 0), (.008, .003), (0, .003)], "black", 12, "z"); needle = n.obj("needle", 40); needle.data.color_attributes.new("AO", "FLOAT_COLOR", "CORNER"); merge_flat(needle)
+    lk = Kit(); lk.box((0, 0, 0), (.205, .135, .032), "dash", bevel=.008); lk.box((0, 0, .0165), (.185, .115, .001), "black"); lk.lathe([(.024, .016), (.024, .022), (.019, .025), (0, .025)], "chrome", 28, "z", (-.045, -.006, 0)); lk.box((-.045, -.006, .0252), (.004, .017, .001), "black"); lk.box((.052, -.008, .017), (.036, .062, .003), "chrome", bevel=.001); lk.box((-.045, .022, .0172), (.002, .008, .001), "white_paint", faces="Z"); lock = lk.obj("lock", 40)
+    ky = Kit(); ky.box((0, 0, .006), (.0025, .010, .022), "chrome"); ky.box((0, 0, .020), (.009, .016, .010), "chrome", bevel=.002); ky.box((0, 0, .038), (.011, .036, .030), "black", bevel=.004); ky.tube([(0, -.016 - .012 * (1 - math.cos(a)), .044 + .012 * math.sin(a)) for a in np.linspace(0, 2 * pi, 17)], .0012, "chrome", 6); ky.box((0, -.060, .046), (.004, .044, .020), "led_red", bevel=.0018); key_ = ky.obj("key", 40)
+    pb = Kit(); pb.box((0, 0, .028), (.009, .011, .056), "chrome", bevel=.002); pb.box((0, 0, .064), (.030, .026, .026), "yellow", bevel=.007); park = pb.obj("park", 40); bake_ao([lock, key_, park], .03, 16)
     bake_ao([main], .5, 40); bake_ao([wheel], .1, 16); export(OUT + "/bus_cockpit.glb")
 
 if what == "cabin":

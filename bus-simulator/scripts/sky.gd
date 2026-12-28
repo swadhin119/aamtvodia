@@ -149,6 +149,7 @@ func set_quality(q: int, world: BusWorld) -> void:
 	sun.directional_shadow_max_distance = [40.0, 45.0, 110.0, 170.0][s["shadow"]]
 	sun.shadow_blur = 1.3
 	RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 2048, 4096][s["shadow"]], true)
+	Mats.set_rich(q > 0)
 	world.radius = s["radius"]
 	world.density = s["density"]
 
