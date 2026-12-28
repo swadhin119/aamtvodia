@@ -3,7 +3,6 @@ extends BusController
 ## Another player's bus: same model, but it follows the packets of its driver instead of the pedals.
 
 const SOLID_WIDTH := 2.75
-const SOLID_LENGTH := 12.3
 
 var net: Net
 var peer: Net.Peer
@@ -20,6 +19,7 @@ func setup_remote(p_world: BusWorld, p_net: Net, p: Net.Peer) -> void:
 	net = p_net
 	peer = p
 	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
+	use_body(Bodies.NAMES[p.body])
 	_build()
 	_cockpit.visible = false
 	_probe.visible = false
@@ -37,11 +37,11 @@ func setup_remote(p_world: BusWorld, p_net: Net, p: Net.Peer) -> void:
 	_tag.font_size = 40
 	_tag.outline_size = 12
 	_tag.outline_modulate = Color(0.03, 0.05, 0.08, 0.9)
-	_tag.position = Vector3(0, 4.3, 0)
+	_tag.position = Vector3(0, shape["tall"] + 0.8, 0)
 	_tag.visibility_range_end = 350.0
 	add_child(_tag)
-	_engine = Sounds.spot(self, "diesel_950_off", Vector3(0, 0.9, 5.2), "World", 8.0, 140.0)
-	_klaxon = Sounds.spot(self, BusAudio.HORNS[0], Vector3(0, 0.9, -5.8), "World", 24.0, 420.0)
+	_engine = Sounds.spot(self, "diesel_950_off", shape["engine"], "World", 8.0, 140.0)
+	_klaxon = Sounds.spot(self, BusAudio.HORNS[0], Vector3(0, 0.9, 0.2 - shape["half"]), "World", 24.0, 420.0)
 	refresh()
 
 ## Name and colours, which may change while driving together.
@@ -83,7 +83,7 @@ func _physics_process(delta: float) -> void:
 	current_speed_kmh = speed * 3.6
 	var accel := clampf((speed - _last_v) / delta, -8.0, 4.0)
 	_read_ground()
-	_suspend(delta, accel if not jump else 0.0, speed * speed / WHEELBASE * tan(steer_angle))
+	_suspend(delta, accel if not jump else 0.0, speed * speed / wheelbase * tan(steer_angle))
 	_last_v = speed
 	if headlights != bool(flags & 1):
 		set_headlights(bool(flags & 1))
@@ -93,10 +93,10 @@ func _physics_process(delta: float) -> void:
 	signal_lit = signal_side != 0 and fmod(_signal_t, 0.72) < 0.38
 	door_open = bool(flags & 16)
 	wipers = bool(flags & 64)
-	if riders != mini(s[5], SEATS):
-		set_riders(mini(s[5], SEATS))
+	if riders != mini(s[5], seats):
+		set_riders(mini(s[5], seats))
 	_update_visuals(delta, speed)
-	Sounds.level(_engine, 0.55 + 0.35 * clampf(absf(speed) / 15.0, 0.0, 1.0), 0.75 + 0.9 * fmod(clampf(absf(speed) / 24.0, 0.0, 1.0) * 3.0, 1.0) * 0.5 + 0.3 * clampf(absf(speed) / 24.0, 0.0, 1.0))
+	Sounds.level(_engine, 0.55 + 0.35 * clampf(absf(speed) / 15.0, 0.0, 1.0), shape["pitch"] * 0.75 + 0.9 * fmod(clampf(absf(speed) / 24.0, 0.0, 1.0) * 3.0, 1.0) * 0.5 + 0.3 * clampf(absf(speed) / 24.0, 0.0, 1.0))
 	var horn := bool(flags & 32)
 	if horn and not _klaxon.playing:
 		_klaxon.stream = Sounds.get_wav(BusAudio.HORNS[peer.horn])
@@ -111,7 +111,7 @@ func settle(own: BusController) -> void:
 	for pair: Array in [[self, own], [own, self]]:
 		var r: Vector3 = (pair[0] as Node3D).global_transform.affine_inverse() * (pair[1] as Node3D).global_position
 		var turn := absf(sin((pair[0] as Node3D).global_rotation.y - (pair[1] as Node3D).global_rotation.y))
-		if absf(r.x) > SOLID_WIDTH + turn * 5.0 or absf(r.z) > SOLID_LENGTH:
+		if absf(r.x) > SOLID_WIDTH + turn * 5.0 or absf(r.z) > shape["half"] + own.shape["half"] + 0.3:
 			solid = true
 			collision_layer = 1
 			return

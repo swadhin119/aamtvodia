@@ -39,6 +39,8 @@ func _process(delta: float) -> void:
 		_aim["sea"] = minf(low, 4.0) * 0.11
 		var best := 90.0
 		for n: String in world.places:
+			if world.places[n]["icon"] == "pump":
+				continue
 			var d: Array = world.places[n]["pos"]
 			var at := Vector3(d[0], world.surface(d[0], d[1]) + 2.0, d[1])
 			if at.distance_to(p) < best:

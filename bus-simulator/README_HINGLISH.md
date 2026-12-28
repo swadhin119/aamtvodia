@@ -10,7 +10,7 @@ Godot 4.8 (Standard) + GDScript, Android ke liye.
 - Hare bay mein ruko, passengers chadhao, phir time ke andar destination pahuncho. Takkar par ₹100 fine
 - Chalane se pehle: chabi (KEY) dabao, START dabaye rakho jab tak engine chalu ho, phir handbrake (P) chhodo. Settings > Starting > Auto se ye seedha ho jata hai
 - Full map par stop dabao to GPS route ban jata hai; minimap aur cockpit screen par bhi dikhta hai
-- Garage: 2 buses, apna rang, metallic aur gloss paint. Kamai se `High Torque Coach` lo, usse Alpine mission khulta hai
+- Garage: 6 nayi buses (coach, mini bus aur sleeper ke alag 3D model), apna rang, metallic aur gloss paint. Kamai se `High Torque Coach` lo, usse Alpine mission khulta hai
 - Multiplayer: 8 log tak ek hi map par, ek hi Wi-Fi/hotspot se ya internet room code se
 - English / Hindi, graphics Low / Medium / High / Ultra, FPS counter
 
@@ -35,13 +35,16 @@ Menu > Career. Ek shift = ek line par shuru se aakhir tak, har stop par passenge
 - **Drivers:** Senior Driver rank se 5 tak driver rakho, har shift par ₹180 dete hain.
 - **Bank:** rank aur rating ke hisaab se loan. 10 shift (10 % byaaj) ya 20 shift (18 %) mein chukao, kist har shift ke baad katti hai, jaldi chukane par byaaj bachta hai. Lagataar 3 kist chooki to bank ek bus bech deta hai (pehli bus kabhi nahi).
 - **Bus market:** har 3 shift par 4 second-hand buses. Umar, km aur haalat ke hisaab se daam. Purani bus sasti hai par jaldi ghisti hai aur poori nayi kabhi nahi hoti. Nayi ya purani, dono cash se ya 20 % down + loan par. Apni bus bech bhi sakte ho (8 tak rakho).
-- **Nayi buses:** Express Coach (kiraya +20 %) aur Grand Tourer (+45 %). Sabka 3D model ek hi hai, rang aur takat alag.
+- **Nayi buses:** Mini Bus (25 seat, sasti, kam diesel, sasti service), Sleeper Coach (30 berth, kiraya +60 %), Express Coach (+20 %) aur Grand Tourer (+45 %). Mini aur sleeper ke apne 3D model aur cabin hain; baaki coach ek hi model par hain.
+- **Parcel:** stop par rakhe parcel porter khud chadhata aur utarta hai: coach aur sleeper mein side ke luggage bay mein, mini bus mein chhat ke carrier par. Pahunchne par bhada milta hai. Der ho rahi ho to `Leave the parcels`. Har takkar par bhada 20 % kam (40 % se neeche nahi).
+- **Workshop** (Career > Workshop): diesel, engine oil, engine aur body, tyre, brake, dhulai. Purana oil engine ko 3 guna tez ghisata hai, ghise tyre fisalte hain, ghise brake der se rokte hain, gandi bus ko kam tip milti hai. Tyre 0 % par puncture.
+- **Diesel pump:** map par 8 pump (laal nishaan). Bay mein ruko aur `Fuel and workshop` dabao. Yahan diesel ₹10 per % hai, depot par ₹12. Beech mein chal diye to jitna bhara utna hi paisa.
 - **Bima:** ₹60 per shift, takkar ke fine aur nuksaan ka 75 % deta hai.
 - Khaali bus wale driver har shift ₹150 zyada late hain.
 - Mausam har shift par badalta hai. Beech mein chhodne par us shift ka kiraya nahi milta.
 
 ### Multiplayer Career
-Menu > Multiplayer > `Mode: Career`, phir room banao. Host `Start shift` dabakar apni khuli hui line chunta hai; sab us line par ek ke peeche ek lagte hain. Har player ke apne passengers aur apni kamai hoti hai, jo uske apne career mein judti hai. Upar baayein live table dikhta hai. Jab sab pahunch jayein to sabko team bonus milta hai (15 %, team level ke saath 35 % tak). Host chala jaye to shift akele poori ho sakti hai. Sabke paas v0.7.0 hona chahiye.
+Menu > Multiplayer > `Mode: Career`, phir room banao. Host `Start shift` dabakar apni khuli hui line chunta hai; sab us line par ek ke peeche ek lagte hain. Har player ke apne passengers aur apni kamai hoti hai, jo uske apne career mein judti hai. Upar baayein live table dikhta hai. Jab sab pahunch jayein to sabko team bonus milta hai (15 %, team level ke saath 35 % tak). Host chala jaye to shift akele poori ho sakti hai. Sabke paas v0.9.0 hona chahiye.
 
 ## Multiplayer
 1. Menu > Multiplayer, apna naam likho.

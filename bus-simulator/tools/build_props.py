@@ -186,6 +186,43 @@ if group == "street":
     k = Kit(); q = random.Random(2); n = 14; R = [[(lambda d, e: (d[0] * e * 1.4, d[1] * e, d[2] * e * 1.1))((math.sin(pi * i / 9) * math.cos(2 * pi * j / n), math.cos(pi * i / 9), -math.sin(pi * i / 9) * math.sin(2 * pi * j / n)), 1 if i in (0, 9) else q.uniform(.78, 1.12)) for j in range(n)] for i in range(10)]
     k.grid(R, "rock", lambda i, j: (j * .2, i * .2), wrap=True, flip=True); save(k, "boulder", 1.5, 12, 25)
 
+if group == "yard":
+    # Fuel station with a small workshop, one piece; +z faces the road. The canopy stands clear of a sleeper coach.
+    k = Kit(); k.box((0, -.55, 0), (21, 1.3, 9), "paving", .4, bevel=.04, faces="xXyzZ"); k.grid([[(x, .10, z) for x in np.linspace(-10.46, 10.46, 22)] for z in np.linspace(4.46, -4.46, 10)], "paving", lambda i, j: (j * .4, i * .4))
+    def post(x, z, y0, y1, w, m):   # In lengths, because the shade is baked at the corners
+        n = max(2, int((y1 - y0) / .7)); k.grid([[(x + a * w / 2, y0 + (y1 - y0) * i / n, z + b * w / 2) for a, b in ((-1, 1), (1, 1), (1, -1), (-1, -1))] for i in range(n + 1)], m, wrap=True)
+    k.box((0, .115, 4.25), (21, .03, .16), "yellow")
+    k.box((-3, 5.05, 1.6), (10.6, .62, 6.6), "white_paint", bevel=.04); k.box((-3, 5.05, 1.6), (10.66, .20, 6.66), "red_plastic", bevel=.02); k.box((-3, 4.72, 1.6), (10.2, .04, 6.2), "galv")
+    for x in (-6, -3, 0): k.box((x, 4.69, 2.2), (1.3, .03, .34), "lamp_street", faces="yxXzZ")
+    for x in (-6.9, .9): post(x, 1.0, .11, 4.72, .34, "white_paint"); k.box((x, .55, 1.0), (.42, .9, .42), "yellow", bevel=.04)
+    k.poly([(-5.2, 4.80, 4.96), (-.8, 4.80, 4.96), (-.8, 5.32, 4.96), (-5.2, 5.32, 4.96)], "pump_sign", [(0, .75), (1, .75), (1, 1), (0, 1)])
+    for x in (-4.9, -1.1):
+        k.box((x, .17, 3.1), (1.7, .18, .9), "concrete", bevel=.05); k.box((x, 1.12, 3.1), (.86, 1.76, .50), "white_paint", bevel=.05); k.box((x, .62, 3.1), (.88, .62, .52), "red_plastic", bevel=.03)
+        for e in (-1, 1): k.box((x, 1.62, 3.1 + e * .255), (.62, .34, .01), "black"); k.box((x - .10, 1.67, 3.1 + e * .262), (.34, .10, .004), "led_green", faces="zZ"); k.box((x + .455, 1.25, 3.1 + e * .12), (.06, .30, .10), "black", bevel=.02); k.tube([(x + .47, 1.36, 3.1 + e * .12), (x + .62, 1.0, 3.1 + e * .16), (x + .60, .45, 3.1 + e * .20), (x + .50, .34, 3.1 + e * .15), (x + .44, .60, 3.1 + e * .12)], .020, "black", 6)
+        k.lathe([(.05, 0), (.05, 1.0), (0, 1.02)], "yellow", 10, "y", (x - .72, .26, 3.35)); k.lathe([(.05, 0), (.05, 1.0), (0, 1.02)], "yellow", 10, "y", (x + .72, .26, 3.35))
+    # Price board on a mast.
+    post(4.0, 3.7, .11, 3.76, .18, "galv"); k.box((4.0, 4.9, 3.7), (.22, 2.3, 1.7), "white_paint", bevel=.03)
+    for e in (-1, 1): k.poly([(4.0 + e * .115, 3.8, 3.7 + e * .8), (4.0 + e * .115, 3.8, 3.7 - e * .8), (4.0 + e * .115, 6.0, 3.7 - e * .8), (4.0 + e * .115, 6.0, 3.7 + e * .8)], "pump_sign", [(0, .25), (.5, .25), (.5, .75), (0, .75)])
+    # Office
+    k.box((-4.6, 1.65, -3.0), (4.6, 3.1, 2.4), "plaster", .25); k.box((-4.6, 3.27, -3.0), (5.0, .16, 2.9), "concrete", .3); k.box((-3.3, 1.15, -1.79), (.95, 2.1, .04), "timber"); k.box((-5.4, 1.65, -1.79), (1.7, 1.1, .05), "car_glass"); k.box((-5.4, 1.07, -1.76), (1.85, .06, .12), "galv")
+    # Workshop: steel posts, sheet roof, back wall, bench, a wheel on the wall, tyres and drums.
+    for x in (5.2, 10.1):
+        for z in (-3.9, .9): post(x, z, .11, 4.2, .14, "metal")
+    k.box((7.65, 1.9, -4.04), (5.0, 3.6, .08), "galv"); [k.box((7.65, .3 + q * .3, -3.98), (4.9, .02, .03), "metal", faces="zZyY") for q in range(12)]; k.box((10.15, 1.9, -1.6), (.06, 3.6, 4.7), "galv")
+    k.grid([[(x, 4.35 + .035 * math.cos(q * pi) + (z + 4.3) * .06, z) for q, x in enumerate(np.linspace(4.9, 10.4, 45))] for z in (-4.3, 1.5)], "galv", flip=True); k.box((7.65, 4.30, 1.45), (5.4, .62, .06), "white_paint")
+    k.poly([(5.1, 4.02, 1.49), (10.2, 4.02, 1.49), (10.2, 4.58, 1.49), (5.1, 4.58, 1.49)], "pump_sign", [(0, 0), (1, 0), (1, .25), (0, .25)])
+    k.box((7.2, .95, -3.55), (3.2, .08, .7), "timber", bevel=.02); [k.box((x, .5, -3.55), (.08, .85, .6), "metal") for x in (5.7, 7.2, 8.7)]; k.box((6.2, 1.12, -3.55), (.5, .25, .3), "red_plastic", bevel=.03); k.box((8.1, 1.08, -3.5), (.22, .18, .34), "metal", bevel=.03)
+    for q in range(4): k.x = T((9.5, .24 + q * .27, .3), (0, q * .4, pi / 2)); k.lathe([(.29, -.12), (.44, -.12), (.49, -.07), (.49, .07), (.44, .12), (.29, .12), (.29, -.12)], "tyre", 22, "x"); k.x = Matrix.Identity(4)
+    k.x = T((9.55, .62, -1.1), (0, 0, .22)); k.lathe([(.29, -.12), (.44, -.12), (.49, -.07), (.49, .07), (.44, .12), (.29, .12), (.29, -.12)], "tyre", 22, "x"); k.x = Matrix.Identity(4)
+    for x, z, m in ((5.75, -.1, "sign_blue"), (5.9, -.85, "red_plastic"), (6.45, -.45, "sign_blue")): k.lathe([(0, 0), (.285, 0), (.29, .02), (.285, .29), (.30, .30), (.285, .31), (.285, .58), (.30, .59), (.285, .60), (.29, .86), (.27, .88), (0, .87)], m, 20, "y", (x, .1, z))
+    k.box((7.9, .18, -.9), (1.5, .10, .5), "yellow", bevel=.03); k.lathe([(.05, 0), (.05, .4), (.035, .4), (.035, .62), (0, .62)], "red_plastic", 10, "y", (7.4, .2, -.9)); k.tube([(8.5, .25, -.9), (9.0, .9, -.9)], .02, "metal", 6)
+    save(k, "pump", 3, 20)
+    # What people send by bus: carton, jute sack, tin trunk. Origin under the middle.
+    k = Kit(); k.box((0, .18, 0), (.46, .36, .36), "crate", bevel=.012); k.box((0, .361, 0), (.462, .003, .06), "truck_box"); k.box((0, .18, 0), (.464, .02, .364), "tarp"); save(k, "cargo_a", .5, 16)
+    k = Kit(); se = lambda a, q: math.copysign(abs(a) ** q, a); k.grid([[(hw * se(math.cos(a), .6) * 1.25, y, hw * se(math.sin(a), .6)) for a in np.linspace(0, 2 * pi, 19)[:-1]] for y, hw in ((0, .14), (.02, .19), (.12, .215), (.26, .205), (.36, .17), (.41, .10), (.43, .05), (.47, .06), (.50, .085))], "jute", wrap=True, flip=True); k.torus(.052, .010, "tarp", 14, 5); 
+    save(k, "cargo_b", .5, 16)
+    k = Kit(); k.box((0, .17, 0), (.60, .33, .34), "sign_blue", bevel=.018); k.box((0, .30, 0), (.612, .025, .352), "galv", bevel=.004); [k.box((x, .17, 0), (.03, .345, .355), "galv", bevel=.004) for x in (-.2, .2)]; k.box((0, .26, .178), (.07, .09, .012), "galv", bevel=.003); [k.tube([(e * .30, .20, -.06), (e * .335, .16, -.05), (e * .335, .16, .05), (e * .30, .20, .06)], .008, "galv", 6) for e in (-1, 1)]; save(k, "cargo_c", .5, 16)
+
 # --- Houses -------------------------------------------------------------------
 class House(Kit):
     """Walls have real openings: a frame, a recessed pane or door, a sill and a sunshade."""

@@ -43,7 +43,7 @@ Sharir, chehre, baal aur kapdon ka data: MakeHuman, CC0 1.0 (September 2020 se),
 Saree, kurta, dupatta, poses, chalne ka tareeka aur animation is project ke apne hain: `tools/people.py`, `tools/build_people.py`, `tools/build_people_textures.py`.
 
 ## Is project ke apne (original)
-Bus, traffic gaadiyan, buildings, map, HUD: `tools/` ki scripts se bane. Baaki sounds (turbo, tyre dry/wet, wiper, thump, car engine, auto, zyada tar horns): `tools/build_sounds.py`.
+Bus (coach, mini, sleeper), diesel pump, workshop, parcel, traffic gaadiyan, buildings, map, HUD: `tools/` ki scripts se bane. Baaki sounds (pump, wrench, parcel, turbo, tyre dry/wet, wiper, thump, car engine, auto, zyada tar horns): `tools/build_sounds.py`.
 
 ## Abhi missing: ye asset mile to realism aur badhega
 | Asset | Specification |

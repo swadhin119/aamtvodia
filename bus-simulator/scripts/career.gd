@@ -6,6 +6,9 @@ extends RefCounted
 const DIESEL := 12              ## ₹ per percent of a tank
 const REPAIR := 15              ## ₹ per percent of condition, at least
 const PER_KM := 3.0             ## Percent of a tank
+const PUMP := 10                ## ₹ per percent of a tank at a fuel station on the road
+## Parts that wear, in the order of the workshop's list: ₹ per percent and percent lost per km.
+const PARTS := {"oil": [5, 1.7], "tyres": [8, 1.0], "brakes": [7, 0.9], "clean": [1, 4.0]}
 const WAGE_RANK := 3            ## Rank from which others can be hired
 const MAX_CREW := 5
 const CREW_INCOME := 180        ## ₹ each driver brings in while one shift is driven
@@ -36,8 +39,20 @@ var fuel: float:                ## Of the bus in use, as is `condition`
 var condition: float:
 	get: return car()["condition"]
 	set(v): car()["condition"] = clampf(v, 0.0, 100.0)
+var oil: float:                 ## Old oil lets the engine wear three times as fast.
+	get: return car()["oil"]
+	set(v): car()["oil"] = clampf(v, 0.0, 100.0)
+var tyres: float:
+	get: return car()["tyres"]
+	set(v): car()["tyres"] = clampf(v, 0.0, 100.0)
+var brakes: float:
+	get: return car()["brakes"]
+	set(v): car()["brakes"] = clampf(v, 0.0, 100.0)
+var clean: float:
+	get: return car()["clean"]
+	set(v): car()["clean"] = clampf(v, 0.0, 100.0)
 var active := "city"            ## Id of the bus in use
-var cars := {}                  ## id -> fuel, condition, km
+var cars := {}                  ## id -> fuel, condition, km and the PARTS
 var used := {}                  ## id -> model, age, color of the second-hand buses owned
 var gone: Array = []            ## Offers of the present market already taken
 var loan := {}                  ## base, total, left, emi, missed; empty without one
@@ -83,6 +98,8 @@ func from_dict(d: Dictionary) -> void:
 			var u: Variant = d["cars"][id]
 			if u is Dictionary:
 				cars[id] = {"fuel": part.call(u, "fuel", 100.0, 0.0, 100.0), "condition": part.call(u, "condition", 100.0, 0.0, 100.0), "km": part.call(u, "km", 0.0, 0.0, 1e7)}
+				for k: String in PARTS:   # New in v0.9
+					cars[id][k] = part.call(u, k, 100.0, 0.0, 100.0)
 	if d.get("gone") is Array:
 		gone = d["gone"].filter(func(g: Variant) -> bool: return g is String).slice(0, 12)
 	if d.get("loan") is Dictionary and not d["loan"].is_empty():
@@ -140,9 +157,35 @@ static func top_up(have: float, price: int, coins: int, top := 100.0) -> Array:
 	var p := minf(top - have, float(coins) / price)
 	return [p, mini(coins, ceili(p * price))]
 
-## A worn bus pulls less.
+## A worn bus pulls less, and so does one without oil.
 func pull() -> float:
-	return lerpf(0.65, 1.0, smoothstep(10.0, 60.0, condition))
+	return lerpf(0.65, 1.0, smoothstep(10.0, 60.0, condition)) * lerpf(0.85, 1.0, smoothstep(0.0, 15.0, oil))
+
+func tread() -> float:
+	return lerpf(0.72, 1.0, smoothstep(0.0, 45.0, tyres))
+
+func bite() -> float:
+	return lerpf(0.55, 1.0, smoothstep(0.0, 45.0, brakes))
+
+## How much faster the engine wears with old oil
+func grind() -> float:
+	return lerpf(3.0, 1.0, smoothstep(0.0, 40.0, oil))
+
+## The part in the worst state: [name, percent]
+func worst() -> Array:
+	var out := ["condition", condition / best() * 100.0]
+	for k: String in PARTS:
+		if k != "clean" and car()[k] < out[1]:
+			out = [k, car()[k]]
+	return out
+
+## Wear for the kilometres driven, diesel aside. Hard braking and rain come on top.
+func roll(km: float, wet: bool, braking: bool) -> void:
+	condition -= km * wear() * grind()
+	oil -= km * PARTS["oil"][1]
+	tyres -= km * PARTS["tyres"][1]
+	brakes -= km * PARTS["brakes"][1] * (4.0 if braking else 0.7)
+	clean -= km * PARTS["clean"][1] * (2.0 if wet else 1.0)
 
 ## Books a shift. Returns the promotion's name or "".
 func book(s: Shift, pay: int, together: bool) -> String:
@@ -163,7 +206,7 @@ func book(s: Shift, pay: int, together: bool) -> String:
 
 func car(id := active) -> Dictionary:
 	if not cars.has(id):
-		cars[id] = {"fuel": 100.0, "condition": 100.0, "km": 0.0}
+		cars[id] = {"fuel": 100.0, "condition": 100.0, "km": 0.0, "oil": 100.0, "tyres": 100.0, "brakes": 100.0, "clean": 100.0}
 	return cars[id]
 
 func age(id := active) -> int:
@@ -192,12 +235,12 @@ func market(models: Array) -> Array:
 	var out: Array = []
 	var pool: Array = models.filter(func(m: Dictionary) -> bool: return int(m["price"]) > 0)
 	for i in 4:
-		var m: Dictionary = pool[i % pool.size()] if i < pool.size() else pool[r.randi() % pool.size()]
+		var m: Dictionary = pool[(i + round_) % pool.size()] if i < pool.size() else pool[r.randi() % pool.size()]
 		var years := r.randi_range(2, 10)
 		var state := roundf(r.randf_range(45.0, 90.0) - years)
 		var o := {"id": "u%d_%d" % [round_, i], "model": m["id"], "age": years, "color": PAINTS[r.randi() % PAINTS.size()], "condition": state, "km": years * r.randi_range(38, 72) * 1000}
 		# Dealers ask more than they would pay; now and then there is a bargain.
-		o["price"] = int(snappedf(worth(int(m["price"]), years, state) * r.randf_range(1.02, 1.3), 10.0))
+		o["price"] = ceili(worth(int(m["price"]), years, state) * r.randf_range(1.02, 1.3) / 10.0 + 0.1) * 10
 		if not gone.has(o["id"]) and not used.has(o["id"]):
 			out.append(o)
 	return out
@@ -207,7 +250,7 @@ func market_left() -> int:
 
 func add_used(o: Dictionary) -> void:
 	used[o["id"]] = {"model": o["model"], "age": o["age"], "color": o["color"]}
-	cars[o["id"]] = {"fuel": 40.0, "condition": o["condition"], "km": float(o["km"])}
+	cars[o["id"]] = {"fuel": 40.0, "condition": o["condition"], "km": float(o["km"]), "oil": 45.0, "tyres": o["condition"], "brakes": o["condition"], "clean": 50.0}
 	gone.append(o["id"])
 	gone = gone.slice(-12)
 

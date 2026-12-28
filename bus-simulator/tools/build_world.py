@@ -12,7 +12,7 @@ from shapely.ops import unary_union
 from build_textures import noise, ss
 OUT = Path(sys.argv[1]); HALF = 3600; CH = 240; NC = 30; STEP = 8; rnd = random.Random(11)
 HOUSES = "bld_house_a bld_house_b bld_house_c bld_house_d bld_house_e".split()
-PROTO = "pothole decal barrier bld_house_a bld_house_b bld_house_c bld_house_d bld_house_e bld_tower_a bld_tower_b bld_office_a bld_office_b bld_apart_a bld_apart_b bld_apart_c bld_stone_a bld_stone_b bld_alpine_a bld_alpine_b temple tree_broad_a tree_broad_b tree_pine_a tree_pine_b tree_palm bush tuft lamp busstop rail pier person_a person_b boulder".split()
+PROTO = "pothole decal barrier bld_house_a bld_house_b bld_house_c bld_house_d bld_house_e bld_tower_a bld_tower_b bld_office_a bld_office_b bld_apart_a bld_apart_b bld_apart_c bld_stone_a bld_stone_b bld_alpine_a bld_alpine_b temple tree_broad_a tree_broad_b tree_pine_a tree_pine_b tree_palm bush tuft lamp busstop rail pier person_a person_b boulder pump".split()
 SIZE = dict(bld_tower_a=(25.6, 25.6), bld_tower_b=(28.8, 19.2), bld_office_a=(25.6, 19.2), bld_office_b=(19.2, 16), bld_apart_a=(12.8, 12.8), bld_apart_b=(16, 12.8), bld_apart_c=(9.6, 12.8), bld_stone_a=(16, 12.8), bld_stone_b=(12.8, 12.8), bld_alpine_a=(12.8, 9.6), bld_alpine_b=(9.6, 9.6), bld_house_a=(11, 10), bld_house_b=(11, 11.5), bld_house_c=(11, 9), bld_house_d=(9, 11), bld_house_e=(14, 12))
 TALL = dict(bld_tower_a=85, bld_tower_b=54, bld_office_a=36, bld_office_b=23, bld_apart_a=14, bld_apart_b=20, bld_apart_c=10.4, bld_stone_a=10.4, bld_stone_b=13.6, bld_alpine_a=8, bld_alpine_b=11, bld_house_a=4.2, bld_house_b=7.4, bld_house_c=4, bld_house_d=10.6, bld_house_e=7.4, temple=20)
 CLASS = {"street": dict(half=5.4, med=0, n=1, walk=3.6), "avenue": dict(half=8.9, med=1.0, n=2, walk=4.4), "highway": dict(half=9.2, med=1.0, n=2, walk=0), "rural": dict(half=4.3, med=0, n=1, walk=0)}
@@ -257,6 +257,25 @@ put("temple", 1210, 1700, math.pi, 1, y=float(H0(1210, 1700)) - .3); cells_t = r
 for k in {(int(x // 60), int(z // 60)) for x in range(1190, 1235, 5) for z in range(1675, 1725, 5)}: cells[k].append(cells_t)
 for a in (("Bhubaneswar Bus Terminal", -920, 740, "depot"), ("Sandstone Market", -1160, 500, "stop"), ("West Gate", -1400, 1060, "stop", -1), ("Puri Bus Stand", 1140, 1700, "depot"), ("Sea Beach", 1210, 1770, "stop"), ("Harbour City Centre", 1040, -480, "stop"), ("Harbour Depot", 1380, -140, "depot"), ("Mountain Depot", 60, -1420, "depot"), ("Lake View Point", -330, -2000, "stop"), ("Alpine Village", -770, -1520, "stop"), ("Highway Dhaba", 330, 1225, "stop"), ("Green Valley", -1990, 100, "stop"),
     ("Sambalpur Bus Stand", -2720, 620, "depot"), ("Konark Bus Stand", -90, 2640, "depot"), ("Konark Beach", -20, 2920, "stop"), ("Island Market", 2720, 150, "depot"), ("Island Lighthouse", 2820, 850, "stop"), ("Daringbadi", 1030, -2770, "stop"), ("Forest Checkpost", -2500, -1300, "stop"), ("Coast Road", 480, 1980, "stop"), ("Riverside Dhaba", -1950, 1850, "stop")): place(*a)
+def pump(name, x, z):
+    """Fuel station on the nearest level ground beside a straight piece of road, reached from the kerb lane."""
+    best = None
+    for i, e in enumerate(edges):
+        L = e["line"]; c = e["c"]
+        if L.distance(Point(x, z)) > 700 or e["bridge"]: continue
+        for s in np.arange(R[e["a"]] + 34, e["len"] - R[e["b"]] - 34, 12):
+            px_, pz_, fx, fz = at(L, s); far = math.dist((px_, pz_), (x, z)); bend = sum(abs(at(L, s + q)[2] - fx) + abs(at(L, s + q)[3] - fz) for q in (-18, 18))
+            if bend > .12 or (best and far > best[0]) or any(math.dist((px_, pz_), p["pos"]) < 90 for p in places): continue
+            for d in (1, -1):
+                bx, bz = off(L, s, -d * (c["half"] + c["walk"] + 5.2))[:2]; wx, wz = off(L, s, -d * 1.)[:2]; yaw = face(wx - bx, wz - bz); r_ = rect(bx, bz, yaw, 21, 9.2)
+                if big.intersects(r_): continue
+                y = float(H0(px_, pz_)); lv = [Tz(*q) - y for q in r_.exterior.coords[:4]] + [Tz(bx, bz) - y]
+                if min(lv) < -1.1 or max(lv) > .45 or max(abs(float(H0(*at(L, s + q)[:2])) - y) for q in (-10, 10)) > .35: continue
+                best = (far, i, s, d, bx, bz, yaw, y)
+    far, i, s, d, bx, bz, yaw, y = best; e = edges[i]; c = e["c"]; assert clear(rect(bx, bz, yaw, 21, 9.2)); lane = c["med"] + (c["n"] - .5) * LANE + (.35 if c["n"] == 1 else 0)
+    put("pump", bx, bz, yaw, 1, y=y + (.05 if c["walk"] else -.08)); wx, wz = off(e["line"], s, -d * lane)[:2]
+    places.append(dict(name=name, edge=i, s=round(float(s), 2), dir=d, pos=[round(wx, 2), round(wz, 2)], icon="pump", lane=lane)); print("PUMP", name, round(far), e["kind"], e["zone"], round(y, 1))
+for a in (("City Fuel Pump", -1000, 900), ("Highway Fuel Pump", 330, 1400), ("Harbour Fuel Pump", 1250, -350), ("Mountain Fuel Pump", -100, -1500), ("Sambalpur Fuel Pump", -2600, 700), ("Konark Fuel Pump", 0, 2500), ("Island Fuel Pump", 2650, 350), ("Forest Fuel Pump", -1900, -1500)): pump(*a)
 STOPS += [p["pos"] for p in places]; shoulders()
 for e in edges:
     c = e["c"]; L = e["line"]; a, b = trim(e, 2); zone = e["zone"]
@@ -387,6 +406,7 @@ for e in edges:
             decal(13, e, s - d * drnd.uniform(3, 7), -d * (lane(i) + drnd.uniform(-.2, .2)), 2.3, drnd.uniform(6, 10), d < 0)
             if c["n"] == 2 and b - a > 60: [decal(11 if i else 10, e, s - d * q, -d * lane(i), 1.5, 4.6, d < 0) for q in (12, 34)]   # Kerb lane: straight and left
 for p in places:
+    if p["icon"] == "pump": continue
     e = edges[p["edge"]]; decal(15, e, p["s"] - p["dir"] * 9.5, -p["dir"] * p["lane"], 2.5, 4.2, p["dir"] < 0)
 
 # --- Baked light. Buildings and lamps never move, so what they do to the light of their surroundings is worked out here once.

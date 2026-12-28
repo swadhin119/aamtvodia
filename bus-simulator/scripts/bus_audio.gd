@@ -30,7 +30,7 @@ var _gain := 0.0
 
 func setup(p_bus: BusController) -> void:
 	bus = p_bus
-	var tail := Vector3(0, 0.9, 5.2)
+	var tail: Vector3 = bus.shape["engine"]
 	for r: float in POINTS:
 		_off.append(Sounds.spot(self, "diesel_%d_off" % int(r), tail, "Machine", 9.0, 260.0))
 		_on.append(null if r == 650.0 else Sounds.spot(self, "diesel_%d_on" % int(r), tail, "Machine", 9.0, 260.0))
@@ -38,7 +38,7 @@ func setup(p_bus: BusController) -> void:
 	for k: String in ["tyre_dry", "tyre_wet", "tyre_gravel"]:
 		_tyres[k] = Sounds.spot(self, k, Vector3(0, 0.3, 0.5), "Machine", 7.0, 140.0)
 	_skid = Sounds.spot(self, "skid", Vector3(0, 0.2, 2.9), "Machine", 9.0, 160.0)
-	_horn = Sounds.spot(self, HORNS[0], Vector3(0, 0.9, -5.8), "World", 26.0, 420.0)
+	_horn = Sounds.spot(self, HORNS[0], Vector3(0, 0.9, 0.2 - bus.shape["half"]), "World", 26.0, 420.0)
 	_wiper = Sounds.flat(self, "wiper", "Cabin")
 	_rattle = Sounds.flat(self, "cabin_rattle", "Cabin")
 	_people = Sounds.flat(self, "passengers", "Cabin")
@@ -61,12 +61,12 @@ func wake() -> void:
 func crank() -> void:
 	_starting = 1.45
 	_starter = _shots[_next % _shots.size()]
-	_shot("engine_start", Vector3(0, 0.9, 5.2), 0.8, 1.0)
+	_shot("engine_start", bus.shape["engine"], 0.8, 1.0)
 
 ## Key off, or the starter let go before the engine caught.
 func cut() -> void:
 	if bus.train.running:
-		_shot("engine_stop", Vector3(0, 0.9, 5.2), 0.6, 1.0)
+		_shot("engine_stop", bus.shape["engine"], 0.6, 1.0)
 	elif _starter and _starting > 0.0:
 		_starter.stop()
 	_starting = 0.0
@@ -88,10 +88,10 @@ func _on_event(what: String, strength: float) -> void:
 	match what:
 		"brake_release": n = "brake_release_%d" % randi_range(1, 3)
 		"thump": n = "thump_%d" % randi_range(1, 3)
-		"door_open", "door_close": at = Vector3(-1.2, 1.5, -5.0)
-		"crash": at = Vector3(0, 1.2, -5.5)
-		"shift", "turbo_release": at = Vector3(0, 0.9, 4.8)
-		"brake_apply": at = Vector3(0.6, 0.5, -4.6)
+		"door_open", "door_close": at = bus.shape["door"] + Vector3.UP
+		"crash": at = Vector3(0, 1.2, 0.5 - bus.shape["half"])
+		"shift", "turbo_release": at = bus.shape["engine"]
+		"brake_apply": at = bus.shape["driver"] * Vector3(1, 0.6, 1)
 	if what.begins_with("indicator") or what in ["key_in", "key_turn", "chime"]:
 		_cabin(n, MIX[what])
 		return
@@ -131,7 +131,7 @@ func _process(delta: float) -> void:
 	var loud := _gain * lerpf(0.66, 1.2, clampf((r - 650.0) / 1600.0, 0.0, 1.0))
 	for k in POINTS.size():
 		var w := cos(x * PI * 0.5) if k == i else sin(x * PI * 0.5) if k == i + 1 else 0.0
-		var pitch: float = r / POINTS[k]
+		var pitch: float = r / POINTS[k] * bus.shape["pitch"]
 		var on := _on[k]
 		Sounds.level(_off[k], w * loud * (1.0 if on == null else cos(load * PI * 0.5) * 0.8), pitch)
 		if on:
@@ -148,7 +148,7 @@ func _process(delta: float) -> void:
 	Sounds.level(_skid, bus.slip * 0.5 * (1.0 - 0.6 * wet) if _live and v > 1.0 and not loose else 0.0, 0.9 + 0.2 * roll)
 	Sounds.level(_wiper, 0.35 if bus.wipers and _live else 0.0)
 	Sounds.level(_rattle, _gain * clampf(bus.jolt * 1.1 + 0.07 * (1.0 - clampf((r - 650.0) / 500.0, 0.0, 1.0)) + roll * 0.06, 0.0, 0.55), 0.9 + 0.2 * roll)
-	Sounds.level(_people, 0.42 * sqrt(bus.riders / 40.0) if _live else 0.0)
+	Sounds.level(_people, 0.42 * sqrt(minf(1.0, bus.riders / 40.0)) if _live else 0.0)
 	Sounds.level(_wind, pow(clampf((v - 9.0) / 20.0, 0.0, 1.0), 1.5) * 0.4 if _live else 0.0, 0.8 + 0.4 * roll)
 	# Body panels work now and then while the bus leans.
 	_creak -= delta * (0.3 + bus.jolt * 4.0 + absf(bus._spring_v.z) * 6.0)

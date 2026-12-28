@@ -4,9 +4,9 @@ extends Node3D
 ## added a piece per frame, and freed again once the bus has left them behind.
 
 const DIR := "res://assets/world/"
-const RANGES := {"tuft": 130.0, "bush": 175.0, "rail": 330.0, "boulder": 220.0, "lamp": 420.0, "pool": 420.0, "pothole": 150.0, "decal": 130.0, "barrier": 330.0, "busstop": 420.0}
+const RANGES := {"tuft": 130.0, "bush": 175.0, "rail": 330.0, "boulder": 220.0, "lamp": 420.0, "pool": 420.0, "pothole": 150.0, "decal": 130.0, "barrier": 330.0, "busstop": 420.0, "pump": 520.0}
 const SOLID := {"lamp": Vector3(0.3, 6, 0.3), "rail": Vector3(0.25, 2, 4), "barrier": Vector3(0.6, 2.4, 4), "busstop": Vector3(10.4, 3, 2.8),
-	"tree_broad_a": Vector3(0.7, 5, 0.7), "tree_broad_b": Vector3(0.6, 5, 0.6), "tree_pine_a": Vector3(0.8, 6, 0.8), "tree_pine_b": Vector3(0.6, 6, 0.6), "tree_palm": Vector3(0.6, 6, 0.6), "boulder": Vector3(1.6, 1.6, 1.6)}
+	"tree_broad_a": Vector3(0.7, 5, 0.7), "tree_broad_b": Vector3(0.6, 5, 0.6), "tree_pine_a": Vector3(0.8, 6, 0.8), "tree_pine_b": Vector3(0.6, 6, 0.6), "tree_palm": Vector3(0.6, 6, 0.6), "pump": Vector3(20.6, 4.4, 8.4), "boulder": Vector3(1.6, 1.6, 1.6)}
 
 class Chunk:
 	var key: Vector2i
@@ -414,7 +414,7 @@ func _parse(ch: Chunk) -> void:
 			for q in cnt:
 				ch.people.append_array([d[q * 8], d[q * 8 + 1], d[q * 8 + 2], d[q * 8 + 3], fposmod(d[q * 8] * 0.371 + d[q * 8 + 2] * 0.713, 1.0)])
 			continue
-		var split := RANGES.has(nm) and nm not in ["lamp", "busstop"] or nm.begins_with("bld_house") or nm.begins_with("bld_apart")
+		var split := RANGES.has(nm) and nm not in ["lamp", "busstop", "pump"] or nm.begins_with("bld_house") or nm.begins_with("bld_apart")
 		var keep := density if nm in ["tuft", "bush"] else 1.0
 		var bufs := {}
 		var pools := PackedFloat32Array()

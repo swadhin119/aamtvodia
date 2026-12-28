@@ -2,7 +2,7 @@
 Loops are built with circular FFT filtering, so they repeat without a seam."""
 import sys, wave, numpy as np
 from pathlib import Path
-OUT = Path(sys.argv[1]); WHAT = sys.argv[2:] or ["engine", "air", "road", "horn", "people", "place", "traffic", "key"]; SR = 32000; TAU = 2 * np.pi
+OUT = Path(sys.argv[1]); WHAT = sys.argv[2:] or ["engine", "air", "road", "horn", "people", "place", "traffic", "key", "yard"]; SR = 32000; TAU = 2 * np.pi
 R = np.random.default_rng(7)
 
 def save(name, x, peak=.8, loop=True):
@@ -189,3 +189,14 @@ if "key" in WHAT:
     n = int(SR * 1.5); t = np.arange(n) / SR; x = np.zeros(n)
     for i in range(3): k = int(i * .42 * SR); m = n - k; u = t[:m]; x[k:] += (np.sin(TAU * 1046 * u) + .35 * np.sin(TAU * 2093 * u) + .12 * np.sin(TAU * 3140 * u)) * np.exp(-u / .16) * np.minimum(1, u / .004)
     save("chime", x, .5, False)
+if "yard" in WHAT:
+    n = int(SR * 2); t = np.arange(n) / SR; hum = sum(a * np.sin(TAU * f * t) for f, a in ((50, .3), (100, .9), (200, .5), (300, .28), (500, .10))) * (1 + .06 * np.sin(TAU * 7 * t))   # Pump motor, flow in the hose, the meter ticking
+    x = norm(hum) * .8 + norm(band(noise(n, .3), 500, 2600)) * .55 * (1 + .18 * smooth(n, 6) / 3)
+    for q in range(20): c = thump(.02, [(3200, .002, 1), (2100, .003, .7)], .4); i = int(q * n / 20); x[i:i + len(c)] += c * .5
+    save("pump", x, .6)
+    x = np.zeros(int(SR * 2.4)); i = 0   # Ratchet, two strokes, and a spanner laid down
+    for start, m in ((0, 13), (.85, 15)):
+        for q in range(m): c = thump(.03, [(2900, .004, 1), (4700, .003, .8), (1300, .005, .5)], .6) * R.uniform(.6, 1); i = int((start + q * .045) * SR); x[i:i + len(c)] += c
+    for f, d_, a in ((1870, .22, .9), (3120, .15, .7), (5230, .08, .5)): i = int(1.75 * SR); u = np.arange(len(x) - i) / SR; x[i:] += a * np.sin(TAU * f * u) * np.exp(-u / d_)
+    save("wrench", room(x, .3, .15, False), .6, False)
+    c = thump(.28, [(95, .05, 1), (170, .035, .8), (420, .02, .4)], .35); x = np.zeros(int(SR * .3)); x[:len(c)] += c[:len(x)]; x += norm(band(noise(len(x)), 300, 2200)) * np.exp(-np.arange(len(x)) / SR / .04) * .5 * np.abs(x).max(); save("parcel", x, .7, False)

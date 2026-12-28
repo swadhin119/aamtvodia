@@ -74,15 +74,20 @@ func _draw() -> void:
 			continue
 		if on and not full:
 			q = q.clamp(Vector2(10, 10), size - Vector2(10, 10))
-		var c := Ui.AMBER if p["icon"] == "depot" else Ui.CYAN
+		var c := Ui.AMBER if p["icon"] == "depot" else Color(0.95, 0.42, 0.32) if p["icon"] == "pump" else Ui.CYAN
 		if on:
 			c = Ui.GREEN
 		var r := (11.0 if full else 6.0) * (1.3 if on else 1.0)
 		draw_circle(q, r + 2.5, Color(0.05, 0.06, 0.09))
 		draw_circle(q, r, c)
 		if full:
-			draw_rect(Rect2(q - Vector2(5, 5), Vector2(10, 8)), Ui.NAVY)
-			draw_rect(Rect2(q - Vector2(3.5, 3.5), Vector2(7, 3)), c)
+			if p["icon"] == "pump":
+				draw_rect(Rect2(q - Vector2(5, 6), Vector2(7, 11)), Ui.NAVY)
+				draw_rect(Rect2(q - Vector2(3.5, 4.5), Vector2(4, 3)), c)
+				draw_polyline(PackedVector2Array([q + Vector2(2, -2), q + Vector2(5, 0), q + Vector2(5, 4)]), Ui.NAVY, 1.6)
+			else:
+				draw_rect(Rect2(q - Vector2(5, 5), Vector2(10, 8)), Ui.NAVY)
+				draw_rect(Rect2(q - Vector2(3.5, 3.5), Vector2(7, 3)), c)
 			var t := tr(n)
 			var w := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 19).x
 			draw_string_outline(font, q + Vector2(-w * 0.5, 32), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 19, 7, Color(0.05, 0.06, 0.09))

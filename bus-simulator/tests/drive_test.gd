@@ -12,6 +12,7 @@ var crash_total := 0
 
 var path := PackedVector2Array()
 var at := 0
+var _behind := 0
 
 func _ready() -> void:
 	DirAccess.remove_absolute(Game.SAVE_PATH)
@@ -32,6 +33,8 @@ func _ready() -> void:
 		await _line_checks(int(part[0]), int(part[1]) if part.size() > 1 else 0, int(part[2]) if part.size() > 2 else 99)
 	elif arg == "career":
 		await _career_checks()
+	elif arg == "bodies":
+		await _body_checks()
 	elif arg == "people":
 		await _people_checks()
 	elif arg.begins_with("net_c"):
@@ -393,8 +396,8 @@ func _autopilot() -> void:
 	while i < path.size() - 1 and path[i].distance_to(here) < look:
 		i += 1
 	var aim := b.global_transform.affine_inverse() * Vector3(path[i].x, b.global_position.y, path[i].y)
-	aim.z = minf(aim.z, -1.0) + BusController.AXLES[1] * -1.0
-	var need := atan(2.0 * BusController.WHEELBASE * aim.x / (aim.x * aim.x + aim.z * aim.z))
+	aim.z = minf(aim.z, -1.0) + b.axles[1] * -1.0
+	var need := atan(2.0 * b.wheelbase * aim.x / (aim.x * aim.x + aim.z * aim.z))
 	touch("steer_right", need - b.steer_angle > 0.02)
 	touch("steer_left", need - b.steer_angle < -0.02)
 	# Slow for the sharpest bend ahead.
@@ -408,6 +411,12 @@ func _autopilot() -> void:
 		var rel := b.global_transform.affine_inverse() * car.body.global_position
 		if rel.z < -4.0 and absf(rel.x - (aim.x / minf(aim.z, -1.0)) * rel.z * 0.6) < 2.8:
 			cruise = minf(cruise, maxf(0.0, (-rel.z - 11.0 - car.length * 0.5) * 0.55))
+			if car.kind == "tractor" and car.speed > 2.0 and -rel.z < 35.0:
+				_behind += 1
+				if _behind > 60 * 20:   # A driver would overtake; the autopilot cannot.
+					print("overtakes a tractor doing %.0f km/h" % (car.speed * 3.6))
+					_behind = 0
+					game.traffic.clear_near(car.body.global_position)
 	var stop := (game._spot(game.goal).affine_inverse() * b.global_position).z
 	var left := maxf(stop, 0.0) if at > path.size() - 16 else 999.0
 	var want := minf(cruise, sqrt(maxf(0.0, 2.0 * 2.5 * (left - 0.5))))
@@ -438,7 +447,7 @@ func _people_checks() -> void:
 	game.set_physics_process(false)   # Else the mission starts boarding by itself.
 	game.bus.place(game._spot(game.mission["start"]))
 	var full := game.crowd.queue.size()
-	game.crowd.board(game._kerb(BusController.DOOR), game._in_line)
+	game.crowd.board(game._kerb(game.bus.shape["door"]), game._in_line)
 	for i in 60 * 14:
 		await get_tree().process_frame
 	check(game.crowd.queue.size() == full - 1, "the first in line gets on and vanishes at the door (%d of %d left)" % [game.crowd.queue.size(), full])
@@ -448,9 +457,9 @@ func _people_checks() -> void:
 		drawn += n.multimesh.instance_count
 	check(drawn == 23, "every passenger has a seat (%d)" % drawn)
 	var seats := {}
-	for i in BusController.SEATS:
-		seats[BusController.seat(i)] = true
-	check(seats.size() == BusController.SEATS, "no seat is given twice")
+	for i in game.bus.seats:
+		seats[Bodies.seat("coach", i).origin] = true
+	check(seats.size() == game.bus.seats, "no seat is given twice")
 	var crews := game.traffic.cars.filter(func(c: Traffic.Car) -> bool: return not c.crew.is_empty())
 	check(crews.size() > 5, "vehicles have drivers (%d)" % crews.size())
 
@@ -459,6 +468,9 @@ func _net_checks(host: bool, way: String, file: String) -> void:
 	net.brokers = {"A": ["ws://127.0.0.1:9009/mqtt"], "B": ["ws://127.0.0.1:9001/mqtt"]}   # The first one is down on purpose.
 	game.options["name"] = "Asha" if host else "Ravi\n\t<b>"
 	game.options["look"] = 5 if host else 0
+	if not host:
+		game.owned.append("mini")
+		game.choose_bus("mini")
 	game._page("multi")
 	game._set_profile()
 	if host:
@@ -476,6 +488,7 @@ func _net_checks(host: bool, way: String, file: String) -> void:
 		if game.friends.is_empty():
 			return
 		var ravi: RemoteBus = game.friends.values()[0]
+		check(ravi.kind == "mini" and ravi.seats == 25, "and drives a mini bus")
 		check(ravi.peer.name == "Ravi<b>", "control characters are gone from the name (%s)" % ravi.peer.name)
 		game._big.picked.emit("Lake View Point")
 		game.bus.set_riders(12)
@@ -618,6 +631,7 @@ func _line_checks(i: int, first := 0, final := 99) -> void:
 		_dump())
 	var slow := 0
 	var seen := -1
+	var handled := 0
 	while not sh.over and sh.served <= mini(final, 90) and ticks < 60 * 1500:
 		_autopilot()
 		if seen != sh.served:
@@ -629,7 +643,9 @@ func _line_checks(i: int, first := 0, final := 99) -> void:
 			_dump()
 			break
 		ticks += 1
+		handled += int(game.cargo.busy)
 		await get_tree().physics_frame
+	print("porter %.0f s, parcels %s, crashes %d" % [handled / 60.0, sh.parcels.map(func(p: Dictionary) -> int: return p["state"]), sh.crashes])
 	print("%s  time %.0f of %.0f  carried %d  fares %d  pay %d  xp %d  stars %.1f  fuel %.1f" % [sh.line["name"], sh.time, sh.due[-1], sh.carried, sh.fares, sh.pay(), sh.xp(), sh.stars(), game.career.fuel])
 	check(sh.late == 0, "the timetable can be kept")
 	check(sh.crashes == 0, "clean drive")
@@ -684,7 +700,7 @@ func _career_checks() -> void:
 				while s.serve(0.3) != "go":
 					most = maxi(most, s.aboard())
 				s.depart()
-			if most > BusController.SEATS or s.aboard() != 0:
+			if most > s.seats or s.aboard() != 0:
 				check(false, "line %d seed %d: %d on board" % [i, seed_, most])
 	# Diesel: running dry costs money but never strands anybody.
 	await game.start_line(1)
@@ -731,6 +747,8 @@ func _hop_to_end(real_time: bool) -> void:
 		if not sh.doors and not game.busy:
 			game.bus.place(game._spot(sh.stop(), 15.0 if real_time and not game.net.hosting else 0.0))
 			game.world.stream_now(game.bus.global_position)
+		if game.cargo.loading():
+			game.cargo.skip()
 		await get_tree().physics_frame
 		await get_tree().physics_frame
 
@@ -912,3 +930,106 @@ func _bank_checks() -> void:
 		game.buy_used(m, false)
 	c.borrow(9000, 1)
 	c.loan["missed"] = 2
+
+## Mini bus and sleeper: models, seats, door, luggage, workshop and fuel station.
+func _body_checks() -> void:
+	for kind: String in Bodies.NAMES:
+		var b: Dictionary = Bodies.of(kind)
+		var places := {}
+		var inside := true
+		for i: int in b["seats"]:
+			var at := Bodies.seat(kind, i).origin
+			places[at] = true
+			inside = inside and absf(at.x) < b["wide"] and absf(at.z) < b["half"] and at.y < b["tall"]
+		check(places.size() == b["seats"] and inside, "%s: %d different places inside the bus" % [kind, places.size()])
+	game.coins = 100000
+	game.owned = ["city", "mini", "sleeper"]
+	for id: String in ["mini", "sleeper"]:
+		game.selected = id
+		game.career.active = id
+		await game.start_free()
+		game.traffic.set_physics_process(false)
+		var bus := game.bus
+		check(bus.kind == id and bus._wheels.size() == 4 and bus.seats == Bodies.of(id)["seats"] and bus._body.find_children("shell", "", true, false).size() == 1, "%s has a body of its own" % id)
+		var shell: MeshInstance3D = bus._body.find_child("shell", true, false)
+		var box := shell.mesh.get_aabb()
+		check(absf(box.size.z * 0.5 - bus.shape["half"]) < 0.1 and absf(box.size.x * 0.5 - bus.shape["wide"]) < 0.05 and absf(box.end.y - bus.shape["tall"]) < 0.3, "%s: measures fit the mesh %s" % [id, box])
+		bus.set_riders(99)
+		var drawn := 0
+		for n in bus._riders:
+			drawn += n.multimesh.instance_count
+		check(drawn == bus.seats, "%s is full with %d" % [id, drawn])
+		game.set_physics_process(false)
+		var from := bus.global_position
+		touch("accelerate", true)
+		await _wait(4.0)
+		touch("accelerate", false)
+		check(bus.current_speed_kmh > 14.0 and from.distance_to(bus.global_position) > 6.0, "%s drives (%.0f km/h)" % [id, bus.current_speed_kmh])
+		touch("brake", true)
+		await _until(func() -> bool: return bus.current_speed_kmh < 0.5, 6.0)
+		touch("brake", false)
+		game.set_physics_process(true)
+	# Parcels
+	await game.start_line(1)
+	game.traffic.set_physics_process(false)
+	var s := game.shift
+	var here := s.to_load()
+	check(here >= 2 and game.cargo._pile.size() == here and s.space == 16 and s.seats == 30, "parcels wait at the first stop (%d)" % here)
+	game.bus.place(game._spot(s.stop()))
+	await _until(func() -> bool: return s.at == 1, 45.0)
+	check(s.at == 1 and s.stowed() == here and game.bus.parcels == here and game.cargo._stowed.size() == here and not game.cargo.busy, "the porter loads them (%d) before the bus leaves" % s.stowed())
+	var due := s.parcels.filter(func(p: Dictionary) -> bool: return p["to"] == 1 and p["state"] == 1).size()
+	s.crash()
+	var fees := 0
+	for p: Dictionary in s.parcels:
+		if p["to"] == 1 and p["state"] == 1:
+			fees += roundi(p["fee"] * 0.8)
+	game.bus.place(game._spot(s.stop()))
+	game.world.stream_now(game.bus.global_position)
+	await _until(func() -> bool: return game.cargo.loading() or s.at == 2, 45.0)
+	game.cargo.skip()
+	await _until(func() -> bool: return s.at == 2, 45.0)
+	check(s.delivered() == due and s.freight == fees, "%d delivered for ₹%d, less after a crash" % [due, s.freight])
+	# Fuel station
+	var c := game.career
+	c.from_dict({"cars": {"sleeper": {"fuel": 30, "oil": 5, "tyres": 10, "brakes": 10, "clean": 10, "condition": 60}}})
+	c.active = "sleeper"
+	check(c.pull() < 0.95 and c.tread() < 0.85 and c.bite() < 0.75 and c.grind() > 2.8 and c.worst()[0] == "oil", "neglect has its price")
+	game.bus.place(game._spot("Highway Fuel Pump"))
+	game.world.stream_now(game.bus.global_position)
+	await _until(func() -> bool: return game._pump != "", 5.0)
+	check(game._pump == "Highway Fuel Pump" and game._yard_button.visible, "the station offers its service")
+	game.coins = 5000
+	game._open_yard()
+	(game._dialog.find_child("fuel", true, false) as Button).pressed.emit()
+	await _until(func() -> bool: return c.fuel > 60.0, 12.0)
+	check(game._hose.visible and game.cargo._here and game.coins < 5000, "diesel runs through the hose")
+	await _until(func() -> bool: return game._work.is_empty(), 15.0)
+	check(c.fuel > 99.9 and absi(game.coins - (5000 - 70 * Career.PUMP)) <= 1 and not game._hose.visible, "full tank for ₹%d, cheaper than by van" % (5000 - game.coins))
+	game._start_work("oil")
+	await _until(func() -> bool: return game._work.is_empty(), 12.0)
+	check(c.oil > 99.9 and not game.bus.oil_low, "fresh oil")
+	game._start_work("tyres")
+	game.bus.place(game._spot("Highway Fuel Pump", 60.0))
+	await _until(func() -> bool: return game._work.is_empty(), 3.0)
+	check(c.tyres < 20.0 and game._work.is_empty(), "driving off ends the work, unpaid")
+	var had := game.coins
+	c.condition = 95.0
+	c.roll(10.0, true, false)
+	check(c.clean < 1.0 and c.condition < 92.0 and c.oil < 90.0, "kilometres wear everything")
+	var back := Career.new()
+	back.active = "sleeper"
+	back.from_dict(JSON.parse_string(JSON.stringify(c.to_dict())))
+	check(absf(back.oil - c.oil) < 0.01 and absf(back.tyres - c.tyres) < 0.01 and had == game.coins, "the workshop's list is saved")
+	c.tyres = 0.001
+	game.shift = s
+	game._burn(1.0)
+	check(c.tyres == 25.0, "puncture: the van changes the tyre")
+	await game.show_menu()
+	game.coins = 9000
+	game._page("workshop")
+	(game._menu.find_child("everything", true, false) as Button).pressed.emit()
+	check(c.oil == 100.0 and c.tyres == 100.0 and c.brakes == 100.0 and c.clean == 100.0 and c.fuel == 100.0 and c.condition == 100.0, "the workshop puts everything right")
+	game.choose_bus("mini")
+	check(game.bus.kind == "mini" and game.traffic.bus == game.bus and game.camera.target == game.bus, "the garage shows the bus that was chosen")
+	check(not game.can_drive({"passengers": 40}) and game.can_drive({"passengers": 20}), "a small bus takes no big missions")

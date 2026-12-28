@@ -22,6 +22,8 @@ FLAT = dict(concrete=(.60, .585, .55, .9, 0), paving=(.50, .49, .47, .9, 0), met
     auto_green=(.03, .26, .11, .35, .1), auto_yellow=(.9, .62, .04, .45, 0), truck_paint=(.75, .22, .05, .4, 0), truck_box=(.42, .2, .09, .75, 0), tarp=(.24, .27, .2, .95, 0), sign_blue=(.05, .22, .65, .4, 0))
 # Bus interior. The sixth number picks the fine structure: 1 wool, 2 leather or grained plastic, 3 floor, 4 jacquard, 5 curtain.
 FLAT.update(seat_print=(.10, .145, .30, .95, 0, 4), seat_side=(.085, .092, .12, .62, 0, 2), seat_shell=(.15, .155, .165, .6, 0, 2), headcover=(.74, .72, .67, .95, 0, 1), curtain=(.36, .13, .07, .95, 0, 5), headliner=(.70, .69, .66, .9, 0, 1), panel=(.56, .555, .54, .62, 0, 2), panel_dark=(.20, .205, .215, .62, 0, 2), vinyl=(.20, .205, .215, .55, 0, 3), step_edge=(.80, .66, .14, .5, 0), wood_trim=(.20, .095, .045, .28, 0, 2), bag_a=(.09, .11, .17, .85, 0, 1), bag_b=(.30, .06, .05, .8, 0, 2), bag_c=(.27, .22, .14, .9, 0, 1), marigold=(.95, .42, .02, .9, 0, 1), dash_soft=(.085, .088, .096, .78, 0, 2), dash_low=(.27, .275, .28, .7, 0, 2), wheel_rim=(.035, .035, .038, .5, 0, 2), glass_edge=(.10, .14, .15, .1, .2), alu=(.62, .63, .64, .32, .85))
+# Parcels.
+FLAT.update(crate=(.55, .40, .24, .92, 0), jute=(.52, .42, .26, .97, 0))
 # Houses.
 FLAT.update(trim=(.80, .78, .73, .85, 0), slab=(.62, .605, .57, .9, 0), frame_wood=(.40, .23, .13, .55, 0), frame_white=(.80, .80, .78, .4, 0), iron=(.10, .105, .11, .5, .4), pipe=(.52, .53, .53, .5, 0), gate=(.12, .19, .24, .45, .3), stone_grey=(.50, .485, .46, .92, 0), ridge=(.52, .27, .18, .85, 0), reflector=(.95, .55, .05, .2, 0))
 lin = lambda c: c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4

@@ -1,9 +1,11 @@
 {
-  "schema_version": 4,
+  "schema_version": 5,
   "buses": [
     {"id": "city", "name": "City Coach", "price": 0, "color": "5e1310", "accent": "e8b04a", "metallic": 0.55, "max_speed_kmh": 80, "torque_nm": 1050, "mass": 12800, "comfort": 1.0},
     {"id": "torque", "name": "High Torque Coach", "price": 1000, "color": "4a4038", "accent": "d9a04e", "metallic": 0.9, "max_speed_kmh": 100, "torque_nm": 1700, "mass": 13600, "comfort": 1.0},
+    {"id": "mini", "name": "Mini Bus", "body": "mini", "price": 2500, "color": "d8d2c2", "accent": "17605a", "metallic": 0.1, "gloss": 0.6, "max_speed_kmh": 85, "torque_nm": 500, "mass": 5200, "comfort": 1.05, "thirst": 0.5, "upkeep": 0.6},
     {"id": "express", "name": "Express Coach", "price": 9000, "color": "17345c", "accent": "d8dde2", "metallic": 0.7, "max_speed_kmh": 105, "torque_nm": 1800, "mass": 13400, "comfort": 1.2},
+    {"id": "sleeper", "name": "Sleeper Coach", "body": "sleeper", "price": 14000, "color": "cfd2d6", "accent": "4b1f5e", "metallic": 0.5, "max_speed_kmh": 105, "torque_nm": 1900, "mass": 13900, "comfort": 1.6, "thirst": 1.1, "upkeep": 1.2},
     {"id": "grand", "name": "Grand Tourer", "price": 18000, "color": "c9c6bd", "accent": "8c6a2f", "metallic": 0.85, "max_speed_kmh": 110, "torque_nm": 2050, "mass": 14200, "comfort": 1.45}
   ]
 }

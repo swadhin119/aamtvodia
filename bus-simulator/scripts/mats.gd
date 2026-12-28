@@ -323,13 +323,19 @@ void fragment() {
 ## Bus body. pass_id 0: painted metal, 1: tinted glass, 2: cabin lining seen from inside.
 const BUS := "
 uniform vec3 paint : source_color = vec3(0.6, 0.05, 0.04); uniform vec3 accent : source_color = vec3(0.9, 0.65, 0.2);
-uniform float flake = 0.6; uniform float gloss = 0.75; uniform vec2 blink = vec2(0.0); uniform float door = 0.0; uniform bool leaf = false; uniform float wear = 0.6; uniform float head = 0.0; uniform float brake = 0.0; uniform float cabin = 0.0;
+uniform float flake = 0.6; uniform float gloss = 0.75; uniform vec2 blink = vec2(0.0); uniform float door = 0.0; uniform int leaf = 0; uniform float lift = 0.0; uniform vec4 door_zone = vec4(-5.64, -4.60, 0.50, 3.0); uniform vec4 hatch = vec4(0.0, 0.0, 1.0, 0.0); uniform float slide_by = 0.92; uniform vec4 ends = vec4(-6.0, -3.4, 4.2, 1.275); // nose, first and last axle, half width
+ uniform float wear = 0.6; uniform float head = 0.0; uniform float brake = 0.0; uniform float cabin = 0.0;
 uniform sampler2D mask : filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D lamp : filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D nrm : filter_linear_mipmap_anisotropic, repeat_disable;
 varying float ao; varying vec3 rest;
-bool cut() { bool d = rest.x < -1.05 && rest.z > -5.64 && rest.z < -4.60 && rest.y > 0.50 && rest.y < 3.0; return leaf ? !d : (d && door > 0.001); }
-vec3 slide(vec3 v) { return leaf ? v + vec3(-0.14 * smoothstep(0.0, 0.25, door), 0.0, 0.92 * smoothstep(0.15, 1.0, door)) : v; }
+bool within(vec4 z) { return rest.x < 0.22 - ends.w && rest.z > z.x && rest.z < z.y && rest.y > z.z && rest.y < z.w; }
+bool cut() { return leaf == 1 ? !within(door_zone) : leaf == 2 ? !within(hatch) : (door > 0.001 && within(door_zone)) || (lift > 0.001 && within(hatch)); }
+vec3 slide(vec3 v) {
+	if (leaf == 1) { return v + vec3(-0.14 * smoothstep(0.0, 0.25, door), 0.0, slide_by * smoothstep(0.15, 1.0, door)); }
+	if (leaf == 2) { float a = lift * 1.75; vec2 h = vec2(-ends.w, hatch.w), d = v.xy - h; v.xy = h + vec2(d.x * cos(a) + d.y * sin(a), d.y * cos(a) - d.x * sin(a)); }
+	return v;
+}
 "
 const BUS_PAINT := COMMON + BUS + "
 varying vec3 op;
@@ -346,12 +352,12 @@ void fragment() {
 	c = mix(c, vec3(0.78, 0.79, 0.81), chrome);
 	// Road film: heaviest low down, behind the wheels and across the tail; rain washes most of it off.
 	float cloud = texture(noise_tex, op.zy * 0.45 + op.x * 0.2).r, fine = texture(noise_tex, op.zy * 2.7).g;
-	float spray = exp(-pow((op.z + 2.4) * 1.1, 2.0)) + exp(-pow((op.z - 5.1) * 0.9, 2.0)) + smoothstep(5.8, 6.0, op.z) * 0.6;
+	float spray = exp(-pow((op.z - ends.y - 1.0) * 1.1, 2.0)) + exp(-pow((op.z - ends.z - 0.9) * 0.9, 2.0)) + smoothstep(-ends.x - 0.2, -ends.x, op.z) * 0.6;
 	float dust = wear * clamp(smoothstep(1.25, 0.3, op.y) * (0.35 + 0.7 * cloud + 0.5 * spray) + 0.10 * cloud * fine + 0.10 * spray * smoothstep(3.0, 1.0, op.y), 0.0, 0.8) * (1.0 - 0.55 * wetness);
 	c = mix(c, vec3(0.21, 0.175, 0.135), dust * (1.0 - chrome));
 	// Hairline scratches along the flanks and stone chips on the nose.
 	float hair = smoothstep(0.80, 0.86, texture(noise_tex, vec2(op.z * 0.21, op.y * 7.0 + op.z * 0.35)).g) * smoothstep(0.55, 0.7, texture(noise_tex, op.zy * 0.31 + 0.4).r);
-	float chip = smoothstep(0.86, 0.90, texture(noise_tex, op.xy * 5.0).g) * step(op.z, -5.4) * smoothstep(1.6, 0.6, op.y);
+	float chip = smoothstep(0.86, 0.90, texture(noise_tex, op.xy * 5.0).g) * step(op.z, ends.x + 0.6) * smoothstep(1.6, 0.6, op.y);
 	float scar = clamp((hair + chip) * wear, 0.0, 1.0) * (1.0 - trim);
 	c = mix(c, c * 0.45 + vec3(0.16), scar * 0.6);
 	float metal = mix(flake * 0.75, 0.0, smoothstep(0.35, 0.65, trim));
@@ -374,7 +380,7 @@ void fragment() {
 	if (cut()) { discard; }
 	vec4 m = texture(mask, UV); vec3 l = texture(lamp, UV).rgb;
 	if (m.a < 0.5 || m.r < 0.5 || l.r + l.g > 0.2) { discard; }
-	bool front = op.z < -5.0;
+	bool front = op.z < ends.x + 1.0;
 	float f = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 4.0);
 	ALBEDO = vec3(0.012, 0.016, 0.018); METALLIC = 0.0; SPECULAR = 0.9; ROUGHNESS = 0.03;
 	ALPHA = FRONT_FACING ? mix(front ? 0.42 : 0.62, 0.96, f) * mix(1.0, 0.65, cabin) : (front ? 0.03 : 0.34);
@@ -389,7 +395,7 @@ void fragment() {
 "
 const BUS_INNER := COMMON + BUS + "
 render_mode cull_front;
-void vertex() { ao = COLOR.r; rest = VERTEX; }
+void vertex() { ao = COLOR.r; rest = VERTEX; VERTEX = slide(VERTEX); }
 void fragment() {
 	if (cut()) { discard; }
 	vec4 m = texture(mask, UV); if (m.a < 0.5 || m.r > 0.5) { discard; }
@@ -625,7 +631,7 @@ static func _make(n: String) -> Material:
 		"lamp_white": return std(Color(0.95, 0.97, 1.0), 0.15, 0.0, 1.0)
 		"lamp_red": return std(Color(0.7, 0.02, 0.02), 0.2, 0.0, 0.8)
 		"lamp_street": return std(Color(1.0, 0.8, 0.55), 0.3, 0.0, 0.1)
-		"gauges", "plate", "poster":
+		"gauges", "plate", "poster", "pump_sign":
 			var g := std(Color.WHITE, 0.35, 0.0, 0.0, n)
 			g.vertex_color_use_as_albedo = false
 			if n == "gauges":

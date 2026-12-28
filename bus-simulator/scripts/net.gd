@@ -36,6 +36,7 @@ class Peer:
 	var accent := Color.WHITE
 	var metallic := 0.5
 	var horn := 0
+	var body := 0                ## Place in Bodies.NAMES
 	var host := false
 	var heard := 0.0
 	var shots: Array = []        ## Snapshots [local time, pos: Vector2, yaw, speed m/s, steer, flags, riders]
@@ -291,7 +292,7 @@ func send_state(at: Vector2, yaw: float, speed: float, steer: float, flags: int,
 func send_info() -> void:
 	_info = 2.0 if phase == OPEN else 0.7
 	var n := profile.name.to_utf8_buffer()
-	var b := PackedByteArray([int(hosting), profile.color.r8, profile.color.g8, profile.color.b8, profile.accent.r8, profile.accent.g8, profile.accent.b8, int(profile.metallic * 255.0), profile.horn, look, goal & 0xFF, 0, 0, 0])
+	var b := PackedByteArray([int(hosting), profile.color.r8, profile.color.g8, profile.color.b8, profile.accent.r8, profile.accent.g8, profile.accent.b8, int(profile.metallic * 255.0), profile.horn | profile.body << 4, look, goal & 0xFF, 0, 0, 0])
 	b.encode_half(11, clock)
 	if hosting:   # Who is in, so that a newcomer knows whether there was room for one more.
 		b[13] = peers.size()
@@ -391,7 +392,8 @@ func _take_info(id: int, b: PackedByteArray) -> void:
 	q.color = Color8(b[1], b[2], b[3])
 	q.accent = Color8(b[4], b[5], b[6])
 	q.metallic = b[7] / 255.0
-	q.horn = b[8] % 4
+	q.horn = (b[8] & 15) % 4
+	q.body = (b[8] >> 4) % Bodies.NAMES.size()
 	q.name = clean_name(b.slice(14 + b[13] * 4).get_string_from_utf8())
 	if q.name == "":
 		q.name = "Driver"
@@ -548,7 +550,7 @@ func sample(q: Peer) -> Array:
 		a = b
 	# Nothing newer: roll on for a moment along the last course, then stand still.
 	var late := clampf(t - a[0], 0.0, 0.6)
-	var yaw: float = a[2] - a[3] / BusController.WHEELBASE * tan(a[4]) * late
+	var yaw: float = a[2] - a[3] / Bodies.of(Bodies.NAMES[q.body])["wheelbase"] * tan(a[4]) * late
 	return [a[1] + Vector2(-sin(yaw), -cos(yaw)) * a[3] * late, yaw, a[3] if late < 0.6 else 0.0, a[4], a[5], a[6]]
 
 func _exit_tree() -> void:
