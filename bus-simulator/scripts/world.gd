@@ -1,350 +1,543 @@
 class_name BusWorld
 extends Node3D
-## Builds one drivable map: a closed road loop, scenery, bus stops and lighting.
+## The 4.8 km open map. Only chunks near the bus exist: they are parsed on worker threads,
+## added a piece per frame, and freed again once the bus has left them behind.
 
-const HALF_ROAD := 6.0
-const LANE := 3.0
-const ROUTES := {
-	"India": [Vector2(0, 0), Vector2(0, -160), Vector2(60, -260), Vector2(180, -280), Vector2(270, -200),
-		Vector2(250, -80), Vector2(300, 40), Vector2(240, 160), Vector2(120, 180), Vector2(30, 120)],
-	"International": [Vector2(0, 0), Vector2(-20, -130), Vector2(50, -230), Vector2(20, -340), Vector2(120, -420),
-		Vector2(230, -360), Vector2(200, -250), Vector2(290, -170), Vector2(380, -60), Vector2(300, 50),
-		Vector2(180, 20), Vector2(100, 110), Vector2(20, 90)],
-}
-const BUILDING_SHADER := """
-shader_type spatial;
-varying vec3 p;
-varying vec3 n;
-varying vec3 tint;
-void vertex() {
-	vec3 s = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
-	p = VERTEX * s + vec3(s.x, s.y, s.z) * 0.5;
-	n = NORMAL;
-	tint = COLOR.rgb;
-}
-void fragment() {
-	float u = abs(n.x) > 0.5 ? p.z : p.x;
-	vec2 c = fract(vec2(u / 2.6, p.y / 3.2));
-	float w = step(0.22, c.x) * step(c.x, 0.78) * step(0.3, c.y) * step(c.y, 0.78);
-	w *= step(abs(n.y), 0.5);
-	ALBEDO = mix(tint * tint, vec3(0.03, 0.07, 0.1), w);
-	ROUGHNESS = mix(0.95, 0.25, w);
-}
-"""
-const PEAK_SHADER := """
-shader_type spatial;
-varying float h;
-void vertex() { h = VERTEX.y + 0.06 * sin(VERTEX.x * 23.0) + 0.05 * sin(VERTEX.z * 31.0); }
-void fragment() {
-	ALBEDO = mix(vec3(0.12, 0.17, 0.14), vec3(0.85, 0.9, 0.95), smoothstep(0.02, 0.1, h));
-	ROUGHNESS = 1.0;
-}
-"""
+const DIR := "res://assets/world/"
+const RANGES := {"tuft": 130.0, "bush": 175.0, "person_a": 180.0, "person_b": 180.0, "rail": 330.0, "boulder": 220.0, "lamp": 420.0, "pool": 420.0, "busstop": 420.0}
+const SOLID := {"lamp": Vector3(0.3, 6, 0.3), "rail": Vector3(0.25, 2, 4), "busstop": Vector3(10.4, 3, 2.8),
+	"tree_broad_a": Vector3(0.7, 5, 0.7), "tree_broad_b": Vector3(0.6, 5, 0.6), "tree_pine_a": Vector3(0.8, 6, 0.8), "tree_pine_b": Vector3(0.6, 6, 0.6), "tree_palm": Vector3(0.6, 6, 0.6), "boulder": Vector3(1.6, 1.6, 1.6)}
 
-var region := "India"
-var curve := Curve3D.new()
-var length := 0.0
-## +1 when traffic keeps right, -1 when it keeps left (India).
-var side := -1.0
-var stops := {}
-var waiting := {}
+class Chunk:
+	var key: Vector2i
+	var root: Node3D
+	var task := -1
+	var parts: Array = []      # Finished pieces waiting for the main thread
+	var solids: Array = []     # [prototype, Transform3D]
+	var body := RID()
+	var ready := false
 
-func setup(p_region: String, foggy: bool) -> void:
-	region = p_region if ROUTES.has(p_region) else "India"
-	side = -1.0 if region == "India" else 1.0
-	_build_curve()
-	_build_light(foggy)
-	_build_ground()
-	_build_road()
-	_build_scenery()
+var data: Dictionary
+var half := 2400.0
+var size := 240.0
+var step := 8.0
+var grid := 601
+var heights: PackedFloat32Array
+var kinds: PackedByteArray
+var edges: Array = []
+var nodes: Array = []
+var places: Dictionary = {}
+var protos: Array = []
+var radius := 420.0
+var density := 1.0
+var chunks := {}
+var _cells := {}
+var _out := {}
+var _loaded: Image
+var _shapes := {}
+var _water: MeshInstance3D
+var _far_buildings: MultiMeshInstance3D
 
-func _build_curve() -> void:
-	var pts: Array = ROUTES[region]
-	var count := pts.size()
-	curve.bake_interval = 1.0
-	for i in count + 1:
-		var p: Vector2 = pts[i % count]
-		var t: Vector2 = (pts[(i + 1) % count] - pts[(i - 1 + count) % count]) / 6.0
-		curve.add_point(Vector3(p.x, 0, p.y), Vector3(-t.x, 0, -t.y), Vector3(t.x, 0, t.y))
-	length = curve.get_baked_length()
+func _init() -> void:
+	data = JSON.parse_string(FileAccess.get_file_as_string(DIR + "world.json"))
+	half = data["half"]
+	size = data["chunk"]
+	step = data["step"]
+	grid = int(half * 2.0 / step) + 1
+	protos = data["protos"]
+	nodes = data["nodes"]
+	var raw := FileAccess.get_file_as_bytes(DIR + "terrain.bin")
+	heights = raw.slice(0, grid * grid * 4).to_float32_array()
+	kinds = raw.slice(grid * grid * 4)
+	for p: Dictionary in data["places"]:
+		places[p["name"]] = p
+	for i in (data["edges"] as Array).size():
+		var e: Dictionary = data["edges"][i]
+		var c: Dictionary = data["classes"][e["kind"]]
+		var flat: Array = e["pts"]
+		var pts := PackedVector2Array()
+		var at := PackedFloat32Array()
+		var run := 0.0
+		for k in range(0, flat.size(), 2):
+			var q := Vector2(flat[k], flat[k + 1])
+			if k > 0:
+				run += q.distance_to(pts[-1])
+			pts.append(q)
+			at.append(run)
+			var cell := Vector2i((q / 32.0).floor())
+			if not _cells.has(cell):
+				_cells[cell] = []
+			_cells[cell].append(Vector2i(i, k / 2))
+		edges.append({"a": int(e["a"]), "b": int(e["b"]), "kind": e["kind"], "zone": e["zone"], "pts": pts, "at": at, "len": run,
+			"half": float(c["half"]), "med": float(c["med"]), "n": int(c["n"]), "walk": float(c["walk"]), "bridge": e["bridge"]})
+		for side: Array in [[int(e["a"]), i], [int(e["b"]), i]]:
+			if not _out.has(side[0]):
+				_out[side[0]] = []
+			_out[side[0]].append(side[1])
 
-## Transform on the road: -Z looks along the route, lateral is metres to the right.
-func road_xform(offset: float, lateral := 0.0) -> Transform3D:
-	var o := fposmod(offset, length)
-	var pos := curve.sample_baked(o)
-	var fwd := curve.sample_baked(fposmod(o + 1.0, length)) - curve.sample_baked(fposmod(o - 1.0, length))
-	var basis_ := Basis.looking_at(fwd.normalized(), Vector3.UP)
-	return Transform3D(basis_, pos + basis_.x * lateral)
+func _ready() -> void:
+	_loaded = Image.create(20, 20, false, Image.FORMAT_R8)
+	if Mats.loaded_map == null:
+		Mats.loaded_map = ImageTexture.create_from_image(_loaded)
+	for n: String in protos:
+		Mats.mesh(n)
+	_build_far()
 
-func offset_of(pos: Vector3) -> float:
-	return curve.get_closest_offset(Vector3(pos.x, 0, pos.z))
+func _exit_tree() -> void:
+	for c: Chunk in chunks.values():
+		_drop(c)
+	chunks.clear()
+	for r: RID in _shapes.values():
+		PhysicsServer3D.free_rid(r)
+	_shapes.clear()
 
-func distance_to_road(pos: Vector3) -> float:
-	var p := Vector3(pos.x, 0, pos.z)
-	return p.distance_to(curve.get_closest_point(p))
+# --- Heights ---------------------------------------------------------------
 
-func _build_light(foggy: bool) -> void:
-	var alpine := region != "India"
-	var sky := ProceduralSkyMaterial.new()
-	sky.sky_top_color = Color(0.2, 0.42, 0.72)
-	sky.sky_horizon_color = Color(0.75, 0.83, 0.9) if alpine else Color(0.93, 0.84, 0.7)
-	sky.ground_horizon_color = sky.sky_horizon_color
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	env.sky = Sky.new()
-	env.sky.sky_material = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.7, 0.78, 0.9)
-	env.ambient_light_energy = 0.6
-	env.fog_enabled = true
-	env.fog_light_color = sky.sky_horizon_color
-	env.fog_density = 0.007 if foggy else 0.0012
-	env.fog_sky_affect = 0.75 if foggy else 0.1
-	var we := WorldEnvironment.new()
-	we.environment = env
-	add_child(we)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-46, -35, 0)
-	sun.light_color = Color(1, 0.96, 0.88)
-	sun.light_energy = 0.75 if foggy else 1.2
-	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun.directional_shadow_max_distance = 70.0
-	add_child(sun)
+## Must match H0 in tools/build_world.py.
+static func road_height(x: float, z: float) -> float:
+	return 12.0 + 4.0 * sin(x / 520.0) * cos(z / 610.0) + 52.0 * exp(-((x + 350.0) * (x + 350.0) + (z + 1750.0) * (z + 1750.0)) / 980000.0)
 
-func _build_ground() -> void:
-	var body := StaticBody3D.new()
-	var shape := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(2400, 2, 2400)
-	shape.shape = box
-	shape.position = Vector3(150, -1, -100)
-	body.add_child(shape)
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(2400, 2400)
-	var noise := FastNoiseLite.new()
-	noise.frequency = 0.02
-	var tex := NoiseTexture2D.new()
-	tex.noise = noise
-	tex.seamless = true
-	tex.width = 256
-	tex.height = 256
-	var ramp := Gradient.new()
-	var grass := Color(0.35, 0.47, 0.2) if region == "India" else Color(0.32, 0.5, 0.27)
-	ramp.set_color(0, grass.darkened(0.18))
-	ramp.set_color(1, grass.lightened(0.1))
-	tex.color_ramp = ramp
-	tex.generate_mipmaps = true
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = tex
-	mat.uv1_scale = Vector3(60, 60, 1)
-	mat.roughness = 1.0
-	plane.material = mat
-	var mi := MeshInstance3D.new()
-	mi.mesh = plane
-	mi.position = Vector3(150, 0, -100)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	body.add_child(mi)
-	add_child(body)
+func ground(x: float, z: float) -> float:
+	var u := clampf((x + half) / step, 0.0, grid - 1.001)
+	var v := clampf((z + half) / step, 0.0, grid - 1.001)
+	var i := int(u)
+	var j := int(v)
+	var o := j * grid + i
+	return lerpf(lerpf(heights[o], heights[o + 1], u - i), lerpf(heights[o + grid], heights[o + grid + 1], u - i), v - j)
 
-func _build_road() -> void:
-	var kit := MeshKit.new()
-	var steps := int(length / 3.0)
-	var ds := length / steps
-	var frames: Array[Transform3D] = []
-	for i in steps + 1:
-		frames.append(road_xform(i * ds))
-	var strip := func(centre: float, width: float, y: float, color: Color, dashed: bool) -> void:
-		for i in steps:
-			if dashed and i % 3 != 0:
-				continue
-			var a := frames[i]
-			var b := frames[i + 1]
-			var up := Vector3.UP * y
-			var l := centre - width * 0.5
-			var r := centre + width * 0.5
-			kit.quad(a.origin + a.basis.x * l + up, b.origin + b.basis.x * l + up,
-				b.origin + b.basis.x * r + up, a.origin + a.basis.x * r + up, color)
-	strip.call(0.0, HALF_ROAD * 2 + 4.0, 0.03, Color(0.55, 0.48, 0.38), false)
-	strip.call(0.0, HALF_ROAD * 2, 0.07, Color(0.2, 0.21, 0.23), false)
-	strip.call(-HALF_ROAD + 0.4, 0.16, 0.11, Color(0.92, 0.92, 0.88), false)
-	strip.call(HALF_ROAD - 0.4, 0.16, 0.11, Color(0.92, 0.92, 0.88), false)
-	strip.call(0.0, 0.18, 0.11, Color(0.96, 0.8, 0.25), true)
-	var mi := kit.instance(0.95)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
+## Height a wheel rests on: road, raised pavement or open ground.
+func surface(x: float, z: float) -> float:
+	var r := nearest(Vector2(x, z))
+	if r.is_empty():
+		return ground(x, z)
+	var e: Dictionary = edges[r["edge"]]
+	var d: float = r["dist"]
+	if d < e["half"] + 0.3:
+		return road_height(x, z)
+	if d < e["half"] + e["walk"]:
+		return road_height(x, z) + 0.16
+	return maxf(ground(x, z), road_height(x, z) - 0.28 if d < e["half"] + 3.0 else -99.0)
 
-func add_stop(key: String, offset: float, title: String, accent: Color) -> void:
-	stops[key] = offset
-	var root := Node3D.new()
-	root.transform = road_xform(offset, side * LANE)
-	add_child(root)
-	var kit := MeshKit.new()
-	for z: float in [-8.0, 8.0]:
-		kit.box(Vector3(0, 0.12, z), Vector3(4.4, 0.02, 0.3), accent)
-	for x: float in [-2.2, 2.2]:
-		kit.box(Vector3(x, 0.12, 0), Vector3(0.25, 0.02, 16), accent)
-	var sx := side * 6.6
-	kit.box(Vector3(sx, 0.1, 0), Vector3(3.6, 0.2, 11), Color(0.62, 0.62, 0.62))
-	kit.box(Vector3(sx + side * 0.2, 3.0, 0), Vector3(3.0, 0.18, 8), accent)
-	kit.box(Vector3(sx + side * 1.5, 1.6, 0), Vector3(0.1, 2.6, 7.6), Color(0.6, 0.75, 0.8))
-	kit.box(Vector3(sx + side * 1.0, 0.6, 0), Vector3(0.6, 0.12, 6), Color(0.45, 0.3, 0.18))
-	for z: float in [-3.8, 3.8]:
-		kit.box(Vector3(sx - side * 1.1, 1.6, z), Vector3(0.12, 2.8, 0.12), Color(0.3, 0.32, 0.35))
-	root.add_child(kit.instance())
-	var label := Label3D.new()
-	label.text = title
-	label.font_size = 96
-	label.outline_size = 24
-	label.pixel_size = 0.008
-	label.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-	label.position = Vector3(sx, 4.2, 0)
-	root.add_child(label)
-	var people: Array[Node3D] = []
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(title)
-	for i in 10:
-		var pk := MeshKit.new()
-		var shirt := Color.from_hsv(rng.randf(), 0.65, 0.85)
-		pk.cylinder(Vector3(0, 0.45, 0), 0.16, 0.2, 0.9, Color(0.18, 0.2, 0.3), Vector3.ZERO, 7)
-		pk.cylinder(Vector3(0, 1.15, 0), 0.25, 0.19, 0.6, shirt, Vector3.ZERO, 7)
-		pk.sphere(Vector3(0, 1.62, 0), Vector3(0.16, 0.19, 0.16), Color(0.55, 0.37, 0.25))
-		var person := pk.instance()
-		person.position = Vector3(sx - side * rng.randf_range(0.0, 1.0), 0.2, -4.6 + i * 1.0)
-		person.visible = key == "start"
-		root.add_child(person)
-		people.append(person)
-	waiting[key] = people
+# --- Road network ----------------------------------------------------------
 
-## Shows a crowd at a stop, scaled from 0 (nobody) to 1 (everybody).
-func set_crowd(key: String, ratio: float) -> void:
-	var people: Array = waiting.get(key, [])
-	for i in people.size():
-		people[i].visible = i < ceili(ratio * people.size())
+## Closest road within about 60 m: edge, s (metres along), dist and lateral (right is positive).
+func nearest(p: Vector2, reach := 1) -> Dictionary:
+	var c := Vector2i((p / 32.0).floor())
+	var best := INF
+	var hit := {}
+	for dx in range(-reach, reach + 1):
+		for dz in range(-reach, reach + 1):
+			for ref: Vector2i in _cells.get(c + Vector2i(dx, dz), []):
+				var pts: PackedVector2Array = edges[ref.x]["pts"]
+				if ref.y + 1 >= pts.size():
+					continue
+				var a := pts[ref.y]
+				var ab := pts[ref.y + 1] - a
+				var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+				var q := a + ab * t
+				var d := q.distance_squared_to(p)
+				if d < best:
+					best = d
+					hit = {"edge": ref.x, "s": edges[ref.x]["at"][ref.y] + ab.length() * t, "dir": ab.normalized(), "dist": sqrt(d), "point": q}
+	if not hit.is_empty():
+		var f: Vector2 = hit["dir"]
+		hit["lateral"] = (p - hit["point"]).dot(Vector2(-f.y, f.x))
+	return hit
 
-func _build_scenery() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 7
-	var alpine := region != "India"
-	var tree := MeshKit.new()
-	if alpine:
-		tree.cylinder(Vector3(0, 0.7, 0), 0.25, 0.2, 1.4, Color(0.3, 0.2, 0.13), Vector3.ZERO, 6)
-		for k in 3:
-			tree.cylinder(Vector3(0, 2.2 + k * 1.5, 0), 1.9 - k * 0.5, 0.1, 2.4, Color(0.12, 0.32 + k * 0.03, 0.2), Vector3.ZERO, 8)
-	else:
-		tree.cylinder(Vector3(0, 1.4, 0), 0.28, 0.18, 2.8, Color(0.36, 0.25, 0.15), Vector3.ZERO, 6)
-		tree.sphere(Vector3(0, 3.7, 0), Vector3(1.9, 1.5, 1.9), Color(0.2, 0.42, 0.14))
-		tree.sphere(Vector3(0.9, 3.2, 0.5), Vector3(1.2, 1.0, 1.2), Color(0.25, 0.48, 0.17))
-		tree.sphere(Vector3(-0.8, 3.1, -0.6), Vector3(1.2, 0.9, 1.2), Color(0.17, 0.37, 0.13))
-	var trees: Array[Transform3D] = []
-	var homes: Array[Transform3D] = []
-	var bodies := StaticBody3D.new()
-	add_child(bodies)
-	# Buildings first, lining the road in clusters; trees fill what is left.
-	var o := 12.0
-	while o < length - 12.0:
-		for s: float in [-1.0, 1.0]:
-			if rng.randf() > (0.22 if alpine else 0.6):
-				continue
-			var size := Vector3(rng.randf_range(7, 11), rng.randf_range(3, 7) if alpine else rng.randf_range(4, 15), rng.randf_range(8, 12))
-			var x := road_xform(o, s * (HALF_ROAD + 9.0 + size.x * 0.5 + rng.randf_range(0, 5)))
-			if distance_to_road(x.origin) < HALF_ROAD + 7.0 + size.x * 0.5:
-				continue
-			x.origin.y = size.y * 0.5
-			var col := CollisionShape3D.new()
-			var shape := BoxShape3D.new()
-			shape.size = size
-			col.shape = shape
-			col.transform = x
-			bodies.add_child(col)
-			homes.append(Transform3D(x.basis.scaled_local(size), x.origin))
-		o += 16.0
-	for i in 900:
-		var x := road_xform(rng.randf() * length, (1.0 if rng.randf() < 0.5 else -1.0) * (HALF_ROAD + 5.5 + pow(rng.randf(), 2.0) * 90.0))
-		if distance_to_road(x.origin) < HALF_ROAD + 5.0:
+## Point and direction on an edge, shifted right of the edge's own direction.
+func along(edge: int, s: float, lateral := 0.0) -> Array:
+	var e: Dictionary = edges[edge]
+	var at: PackedFloat32Array = e["at"]
+	var pts: PackedVector2Array = e["pts"]
+	s = clampf(s, 0.0, e["len"])
+	var i := clampi(at.bsearch(s) - 1, 0, pts.size() - 2)
+	var d := (pts[i + 1] - pts[i]).normalized()
+	return [pts[i] + d * (s - at[i]) + Vector2(-d.y, d.x) * lateral, d]
+
+## Traffic keeps left, so a lane lies left of its travel direction. Lane 0 is the kerb lane.
+func lane_offset(edge: int, lane := 0) -> float:
+	var e: Dictionary = edges[edge]
+	return e["med"] + (e["n"] - 0.5 - mini(lane, e["n"] - 1)) * 3.5 + (0.35 if e["n"] == 1 else 0.0)
+
+func lane_xform(edge: int, s: float, dir: int, lane := 0) -> Transform3D:
+	var r := along(edge, s, -dir * lane_offset(edge, lane))
+	var p: Vector2 = r[0]
+	var d: Vector2 = r[1] * dir
+	return Transform3D(Basis.looking_at(Vector3(d.x, 0, d.y)), Vector3(p.x, road_height(p.x, p.y), p.y))
+
+func node_of(edge: int, dir: int, end := true) -> int:
+	return edges[edge]["b"] if (dir > 0) == end else edges[edge]["a"]
+
+func trim(edge: int, s_end: bool) -> float:
+	return float(nodes[edges[edge]["b"] if s_end else edges[edge]["a"]][2])
+
+## Directed continuations at the end of an edge, without U-turns unless it is a dead end.
+## Ways on from the end of an edge. Hairpins too tight for a bus count only when nothing else is left.
+func exits(edge: int, dir: int) -> Array:
+	var n := node_of(edge, dir)
+	var into: Vector2 = along(edge, edges[edge]["len"] if dir > 0 else 0.0)[1] * dir
+	var r := []
+	var tight := []
+	for e: int in _out[n]:
+		if e != edge or (_out[n] as Array).size() == 1:
+			var d := 1 if edges[e]["a"] == n else -1
+			var out: Vector2 = along(e, 0.0 if d > 0 else edges[e]["len"])[1] * d
+			(tight if into.dot(out) < -0.45 else r).append([e, d])
+	return tight if r.is_empty() else r
+
+## Shortest drive as [[edge, dir], ...], respecting the direction the bus faces and the stop's side.
+func route(from: Vector2, heading: Vector2, place: Dictionary) -> Array:
+	var h := nearest(from, 6)
+	if h.is_empty():
+		return []
+	var goal := [int(place["edge"]), int(place["dir"])]
+	var start := [h["edge"], 1 if heading.dot(h["dir"]) >= 0.0 else -1]
+	var rem: float = edges[h["edge"]]["len"] - h["s"] if start[1] > 0 else h["s"]
+	if start == goal and (place["s"] - h["s"]) * start[1] > -4.0:
+		return [start]
+	var cost := {start: rem}
+	var prev := {}
+	var open := [start]
+	var done := {}
+	while not open.is_empty():
+		var k := 0
+		for i in open.size():
+			if cost[open[i]] < cost[open[k]]:
+				k = i
+		var cur: Array = open.pop_at(k)
+		if done.has(cur):
 			continue
-		var blocked := false
-		for h in homes:
-			if h.origin.distance_squared_to(x.origin + Vector3.UP * h.origin.y) < 90.0:
-				blocked = true
-				break
-		if blocked:
-			continue
-		var sc := rng.randf_range(0.8, 1.6)
-		trees.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * sc), x.origin))
-		if trees.size() >= 320:
+		if cur == goal and prev.has(cur):
 			break
-	_scatter(tree.commit(), trees, [])
-	var colors: Array[Color] = []
-	for i in homes.size():
-		colors.append(Color.from_hsv(rng.randf_range(0.02, 0.16) if rng.randf() < 0.7 else rng.randf(), rng.randf_range(0.12, 0.45), rng.randf_range(0.8, 0.98)))
-	var unit := BoxMesh.new()
-	unit.material = _shader(BUILDING_SHADER)
-	_scatter(unit, homes, colors)
-	var roof := BoxMesh.new()
-	if alpine:
-		var prism := PrismMesh.new()
-		prism.material = _flat(Color(0.42, 0.2, 0.14))
-		var pitched: Array[Transform3D] = []
-		for h in homes:
-			var sz := h.basis.get_scale()
-			pitched.append(Transform3D(h.basis.orthonormalized().scaled_local(Vector3(sz.x + 1.4, 3.2, sz.z + 1.2)), h.origin + Vector3.UP * (sz.y * 0.5 + 1.6)))
-		_scatter(prism, pitched, [])
-	else:
-		roof.material = _flat(Color(0.75, 0.7, 0.62))
-		var flat: Array[Transform3D] = []
-		for h in homes:
-			var sz := h.basis.get_scale()
-			flat.append(Transform3D(h.basis.orthonormalized().scaled_local(Vector3(sz.x + 0.6, 0.5, sz.z + 0.6)), h.origin + Vector3.UP * (sz.y * 0.5 + 0.2)))
-		_scatter(roof, flat, [])
-	var centre := Vector3(150, 0, -100)
-	var hills: Array[Transform3D] = []
-	for i in 26:
-		var a := TAU * i / 26.0
-		var r := rng.randf_range(560, 720)
-		var hgt := rng.randf_range(180, 330) if alpine else rng.randf_range(30, 75)
-		var wide := hgt * (1.9 if alpine else 5.0)
-		hills.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(wide, hgt, wide)),
-			centre + Vector3(cos(a) * r, hgt * (0.45 if alpine else 0.0), sin(a) * r)))
-	if alpine:
-		var cone := CylinderMesh.new()
-		cone.top_radius = 0.02
-		cone.bottom_radius = 0.5
-		cone.height = 1.0
-		cone.radial_segments = 9
-		cone.material = _shader(PEAK_SHADER)
-		_scatter(cone, hills, [])
-	else:
-		var dome := SphereMesh.new()
-		dome.radius = 0.5
-		dome.height = 1.0
-		dome.radial_segments = 16
-		dome.rings = 8
-		dome.material = _flat(Color(0.3, 0.42, 0.24))
-		_scatter(dome, hills, [])
+		done[cur] = true
+		for nx: Array in exits(cur[0], cur[1]):
+			var c: float = cost[cur] + edges[nx[0]]["len"]
+			if (not cost.has(nx) or c < cost[nx] or (nx == goal and not prev.has(nx))) and not (done.has(nx) and nx != goal):
+				cost[nx] = c
+				prev[nx] = cur
+				open.append(nx)
+	if not prev.has(goal):
+		return []
+	var out := [goal]
+	var at: Array = prev[goal]
+	while at != start:
+		out.push_front(at)
+		at = prev[at]
+	out.push_front(start)
+	return out
 
-func _flat(color: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = color
-	m.roughness = 1.0
-	return m
+## Drivable lane line for one edge, with rounded joins handled by the caller via lane_join.
+func lane_points(edge: int, dir: int, lane: int, from := -1.0, to := -1.0) -> PackedVector2Array:
+	var e: Dictionary = edges[edge]
+	var a := trim(edge, dir < 0)
+	var b := trim(edge, dir > 0)
+	if from >= 0.0:
+		a = from if dir > 0 else e["len"] - from
+	if to >= 0.0:
+		b = e["len"] - to if dir > 0 else to
+	var out := PackedVector2Array()
+	var d := a
+	while d < e["len"] - b:
+		out.append(along(edge, d if dir > 0 else e["len"] - d, -dir * lane_offset(edge, lane))[0])
+		d += 5.0
+	out.append(along(edge, e["len"] - b if dir > 0 else b, -dir * lane_offset(edge, lane))[0])
+	return out
 
-func _shader(code: String) -> ShaderMaterial:
-	var m := ShaderMaterial.new()
-	m.shader = Shader.new()
-	m.shader.code = code
-	return m
+static func join(path: PackedVector2Array, next: PackedVector2Array) -> void:
+	var n := path.size()
+	if n >= 2 and next.size() >= 2:
+		var p0 := path[n - 1]
+		var p3 := next[0]
+		var k := p0.distance_to(p3) * 0.42
+		var c1 := p0 + (path[n - 1] - path[n - 2]).normalized() * k
+		var c2 := p3 - (next[1] - next[0]).normalized() * k
+		for i in range(1, 7):
+			path.append(p0.bezier_interpolate(c1, c2, p3, i / 7.0))
+	path.append_array(next)
 
-func _scatter(mesh: Mesh, xforms: Array[Transform3D], colors: Array) -> void:
+func route_path(r: Array, from: Vector2, place: Dictionary) -> PackedVector2Array:
+	var path := PackedVector2Array()
+	for i in r.size():
+		var e: int = r[i][0]
+		var a := -1.0
+		var b := -1.0
+		if i == 0:
+			var h := nearest(from, 6)
+			a = h["s"]
+		if i == r.size() - 1:
+			b = place["s"]
+		join(path, lane_points(e, r[i][1], 0, a, b))
+	return path
+
+# --- Streaming -------------------------------------------------------------
+
+func stream(at: Vector3) -> void:
+	_water.position = Vector3(at.x, 0, at.z)
+	var c := _key(at)
+	var n := ceili(radius / size)
+	for dx in range(-n, n + 1):
+		for dz in range(-n, n + 1):
+			var k := c + Vector2i(dx, dz)
+			if not chunks.has(k) and _gap(k, at) < radius and data["index"].has("%d,%d" % [k.x, k.y]):
+				var ch := Chunk.new()
+				ch.key = k
+				chunks[k] = ch
+				ch.task = WorkerThreadPool.add_task(_parse.bind(ch))
+	var budget := 3
+	for k: Vector2i in chunks.keys():
+		var ch: Chunk = chunks[k]
+		var gap := _gap(k, at)
+		if ch.task >= 0:
+			if not WorkerThreadPool.is_task_completed(ch.task):
+				continue
+			WorkerThreadPool.wait_for_task_completion(ch.task)
+			ch.task = -1
+			ch.root = Node3D.new()
+			ch.root.position = _origin(k)
+			add_child(ch.root)
+		if gap > radius + 70.0:
+			_drop(ch)
+			chunks.erase(k)
+			_mark(k, false)
+			continue
+		while budget > 0 and not ch.parts.is_empty():
+			_attach(ch, ch.parts.pop_back())
+			budget -= 1
+		if ch.parts.is_empty() and not ch.ready:
+			ch.ready = true
+			_mark(k, true)
+		if gap < 60.0 and not ch.body.is_valid():
+			_solidify(ch)
+		elif gap > 140.0 and ch.body.is_valid():
+			PhysicsServer3D.free_rid(ch.body)
+			ch.body = RID()
+
+## Blocks until everything around a point exists; used behind the loading screen.
+func stream_now(at: Vector3) -> void:
+	stream(at)
+	for i in 4000:
+		var busy := false
+		for ch: Chunk in chunks.values():
+			busy = busy or not ch.ready
+		if not busy:
+			return
+		stream(at)
+		OS.delay_usec(300)
+
+func _key(p: Vector3) -> Vector2i:
+	return Vector2i(floori((p.x + half) / size), floori((p.z + half) / size))
+
+func _origin(k: Vector2i) -> Vector3:
+	return Vector3(k.x * size - half, 0, k.y * size - half)
+
+func _gap(k: Vector2i, p: Vector3) -> float:
+	var o := _origin(k)
+	return Vector2(maxf(maxf(o.x - p.x, p.x - o.x - size), 0.0), maxf(maxf(o.z - p.z, p.z - o.z - size), 0.0)).length()
+
+func _mark(k: Vector2i, on: bool) -> void:
+	_loaded.set_pixel(k.x, k.y, Color(1, 0, 0) if on else Color(0, 0, 0))
+	Mats.loaded_map.update(_loaded)
+
+func _drop(ch: Chunk) -> void:
+	if ch.task >= 0:
+		WorkerThreadPool.wait_for_task_completion(ch.task)
+	if ch.body.is_valid():
+		PhysicsServer3D.free_rid(ch.body)
+	if is_instance_valid(ch.root):
+		ch.root.queue_free()
+
+## Worker thread: turns the packed bytes into mesh arrays and instance buffers.
+func _parse(ch: Chunk) -> void:
+	var where: Array = data["index"]["%d,%d" % [ch.key.x, ch.key.y]]
+	var f := FileAccess.open(DIR + "chunks.bin", FileAccess.READ)
+	f.seek(int(where[0]))
+	var names: Array = data["kinds"]
+	for i in f.get_32():
+		var kind: String = names[f.get_32()]
+		var nv := f.get_32()
+		var ni := f.get_32()
+		var xyz := f.get_buffer(nv * 12).to_float32_array()
+		var v := PackedVector3Array()
+		v.resize(nv)
+		var nrm := PackedVector3Array()
+		nrm.resize(nv)
+		nrm.fill(Vector3.UP)
+		for q in nv:
+			v[q] = Vector3(xyz[q * 3], xyz[q * 3 + 1], xyz[q * 3 + 2])
+		ch.parts.append(["mesh", "kerb" if kind == "concrete" else kind, _arrays(v, nrm, f.get_buffer(ni * 4).to_int32_array())])
+	for i in f.get_32():
+		var nm: String = protos[f.get_32()]
+		var cnt := f.get_32()
+		var d := f.get_buffer(cnt * 32).to_float32_array()
+		var split := RANGES.has(nm) and nm not in ["lamp", "busstop"]
+		var keep := density if nm in ["tuft", "bush", "person_a", "person_b"] else 1.0
+		var bufs := {}
+		var pools := PackedFloat32Array()
+		for q in cnt:
+			var o := q * 8
+			if keep < 1.0 and fposmod(q * 0.618, 1.0) > keep:
+				continue
+			var b := Basis(Vector3.UP, d[o + 3])
+			var sc := d[o + 4]
+			var bucket := (1 if d[o] > size * 0.5 else 0) + (2 if d[o + 2] > size * 0.5 else 0) if split else 0
+			if not bufs.has(bucket):
+				bufs[bucket] = PackedFloat32Array()
+			bufs[bucket].append_array(PackedFloat32Array([b.x.x * sc, 0, b.z.x * sc, d[o], 0, sc, 0, d[o + 1], b.x.z * sc, 0, b.z.z * sc, d[o + 2], d[o + 5], d[o + 6], d[o + 7], 1.0]))
+			if nm == "lamp":
+				var p := b * Vector3(0, 0.12, 3.2) + Vector3(d[o], d[o + 1], d[o + 2])
+				pools.append_array(PackedFloat32Array([b.x.x, 0, b.z.x, p.x, 0, 1, 0, p.y, b.x.z, 0, b.z.z, p.z, 1, 1, 1, 1]))
+			if SOLID.has(nm) or nm.begins_with("bld") or nm == "temple":
+				ch.solids.append([nm, Transform3D(b, Vector3(d[o], d[o + 1], d[o + 2]))])
+		for bucket: int in bufs:
+			ch.parts.append(["many", nm, bufs[bucket]])
+		if not pools.is_empty():
+			ch.parts.append(["many", "pool", pools])
+	ch.parts.append(["mesh", "terrain", _terrain(ch.key.x * int(size / step), ch.key.y * int(size / step), int(size / step), 1)])
+
+func _arrays(v: PackedVector3Array, n: PackedVector3Array, i: PackedInt32Array, c := PackedColorArray()) -> Array:
+	var a := []
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX] = v
+	a[Mesh.ARRAY_NORMAL] = n
+	a[Mesh.ARRAY_INDEX] = i
+	if not c.is_empty():
+		a[Mesh.ARRAY_COLOR] = c
+	return a
+
+func _terrain(x0: int, z0: int, cells: int, stride: int) -> Array:
+	var v := PackedVector3Array()
+	var n := PackedVector3Array()
+	var c := PackedColorArray()
+	var idx := PackedInt32Array()
+	for j in cells + 1:
+		for i in cells + 1:
+			var gx := x0 + i * stride
+			var gz := z0 + j * stride
+			v.append(Vector3(i, 0, j) * stride * step + Vector3(0, heights[gz * grid + gx], 0))
+			var l := heights[gz * grid + maxi(gx - stride, 0)]
+			var r := heights[gz * grid + mini(gx + stride, grid - 1)]
+			var u := heights[maxi(gz - stride, 0) * grid + gx]
+			var d := heights[mini(gz + stride, grid - 1) * grid + gx]
+			n.append(Vector3(l - r, 2.0 * step * stride, u - d).normalized())
+			c.append(Color(kinds[gz * grid + gx], 0, 0))
+			if i < cells and j < cells:
+				var b := j * (cells + 1) + i
+				idx.append_array([b, b + 1, b + cells + 2, b, b + cells + 2, b + cells + 1])
+	return _arrays(v, n, idx, c)
+
+func _attach(ch: Chunk, part: Array) -> void:
+	if part[0] == "mesh":
+		var m := ArrayMesh.new()
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, part[2])
+		m.surface_set_material(0, Mats.get_mat(part[1]))
+		var mi := MeshInstance3D.new()
+		mi.mesh = m
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ch.root.add_child(mi)
+		return
+	var nm: String = part[1]
+	var buf: PackedFloat32Array = part[2]
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = not colors.is_empty()
-	mm.mesh = mesh
-	mm.instance_count = xforms.size()
-	for i in xforms.size():
-		mm.set_instance_transform(i, xforms[i])
-		if mm.use_colors:
-			mm.set_instance_color(i, colors[i])
+	mm.use_colors = true
+	mm.mesh = _pool_mesh() if nm == "pool" else Mats.mesh(nm)
+	mm.instance_count = buf.size() / 16
+	mm.buffer = buf
 	var node := MultiMeshInstance3D.new()
 	node.multimesh = mm
-	add_child(node)
+	if nm in ["pool", "tuft", "rail", "person_a", "person_b", "boulder"]:
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if RANGES.has(nm):
+		node.visibility_range_end = RANGES[nm]
+	if nm.begins_with("person"):
+		node.extra_cull_margin = 8.0
+	ch.root.add_child(node)
+
+func _pool_mesh() -> Mesh:
+	if not Mats._meshes.has("pool"):
+		var q := PlaneMesh.new()
+		q.size = Vector2(17, 13)
+		q.material = Mats.get_mat("pool")
+		Mats._meshes["pool"] = q
+	return Mats._meshes["pool"]
+
+func _solidify(ch: Chunk) -> void:
+	ch.body = PhysicsServer3D.body_create()
+	PhysicsServer3D.body_set_mode(ch.body, PhysicsServer3D.BODY_MODE_STATIC)
+	PhysicsServer3D.body_set_state(ch.body, PhysicsServer3D.BODY_STATE_TRANSFORM, Transform3D(Basis.IDENTITY, _origin(ch.key)))
+	for s: Array in ch.solids:
+		var nm: String = s[0]
+		var ext: Vector3 = SOLID[nm] if SOLID.has(nm) else Mats.mesh(nm).get_aabb().size
+		if nm.begins_with("bld"):
+			ext -= Vector3(1.4, 0, 1.6)
+		if not _shapes.has(nm):
+			var r := PhysicsServer3D.box_shape_create()
+			PhysicsServer3D.shape_set_data(r, ext * 0.5)
+			_shapes[nm] = r
+		var t: Transform3D = s[1]
+		PhysicsServer3D.body_add_shape(ch.body, _shapes[nm], t.translated_local(Vector3(0, ext.y * 0.5 - 0.5, 0)))
+	PhysicsServer3D.body_set_space(ch.body, get_world_3d().space)
+
+## Coarse terrain, simple building boxes and water beyond the streamed area: three draw calls.
+func _build_far() -> void:
+	var far := ArrayMesh.new()
+	far.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _terrain(0, 0, 100, 6))
+	far.surface_set_material(0, Mats.get_mat("terrain_far"))
+	var mi := MeshInstance3D.new()
+	mi.mesh = far
+	mi.position = Vector3(-half, -0.6, -half)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	_water = MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(14000, 14000)
+	plane.material = Mats.get_mat("water")
+	_water.mesh = plane
+	_water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_water)
+	var lake := MeshInstance3D.new()
+	var disc := PlaneMesh.new()
+	var l: Array = data["lake"]
+	disc.size = Vector2(1.5, 1.1) * l[3] * 1.35
+	disc.material = Mats.get_mat("water")
+	lake.mesh = disc
+	lake.position = Vector3(l[0], l[2], l[1])
+	add_child(lake)
+	var buf := PackedFloat32Array()
+	var f := FileAccess.open(DIR + "chunks.bin", FileAccess.READ)
+	for key: String in data["index"]:
+		f.seek(int(data["index"][key][0]))
+		var k := key.split(",")
+		var o := _origin(Vector2i(int(k[0]), int(k[1])))
+		for i in f.get_32():
+			f.get_32()
+			var nv := f.get_32()
+			var ni := f.get_32()
+			f.seek(f.get_position() + nv * 12 + ni * 4)
+		for i in f.get_32():
+			var nm: String = protos[f.get_32()]
+			var cnt := f.get_32()
+			if not nm.begins_with("bld"):
+				f.seek(f.get_position() + cnt * 32)
+				continue
+			var d := f.get_buffer(cnt * 32).to_float32_array()
+			var ext := Mats.mesh(nm).get_aabb().size - Vector3(1.4, 0, 1.6)
+			if nm == "bld_tower_a":
+				ext.y = 80.0
+			for q in cnt:
+				var b := Basis(Vector3.UP, d[q * 8 + 3])
+				var dim := 0.5 if nm.begins_with("bld_tower") else 1.0
+				buf.append_array(PackedFloat32Array([b.x.x * ext.x, 0, b.z.x * ext.z, o.x + d[q * 8], 0, ext.y, 0, d[q * 8 + 1] + ext.y * 0.5, b.x.z * ext.x, 0, b.z.z * ext.z, o.z + d[q * 8 + 2],
+					d[q * 8 + 5] * dim, d[q * 8 + 6] * dim, d[q * 8 + 7] * dim, 1.0]))
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	var box := BoxMesh.new()
+	box.material = Mats.get_mat("far_buildings")
+	mm.mesh = box
+	mm.instance_count = buf.size() / 16
+	mm.buffer = buf
+	_far_buildings = MultiMeshInstance3D.new()
+	_far_buildings.multimesh = mm
+	_far_buildings.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_far_buildings)

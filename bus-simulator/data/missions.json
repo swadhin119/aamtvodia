@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "missions": [
     {
       "id": "IN-BBSR-PURI-001",
@@ -14,7 +14,8 @@
       "weather": "Clear",
       "traffic": "Normal",
       "required_bus": "Any Coach",
-      "enabled": true
+      "enabled": true,
+      "time": "day"
     },
     {
       "id": "EU-ALP-001",
@@ -29,7 +30,40 @@
       "weather": "Fog",
       "traffic": "Light",
       "required_bus": "High Torque Coach",
-      "enabled": true
+      "enabled": true,
+      "time": "day"
+    },
+    {
+      "id": "IN-SEA-001",
+      "name": "Sea Bridge Express",
+      "region": "India",
+      "start": "Harbour Depot",
+      "destination": "Puri Bus Stand",
+      "passengers": 30,
+      "time_limit_minutes": 24,
+      "reward": 1500,
+      "difficulty": "Easy",
+      "weather": "Clear",
+      "traffic": "Normal",
+      "required_bus": "Any Coach",
+      "enabled": true,
+      "time": "sunset"
+    },
+    {
+      "id": "IN-NGT-001",
+      "name": "Night Rain Shift",
+      "region": "India",
+      "start": "Sandstone Market",
+      "destination": "Harbour City Centre",
+      "passengers": 20,
+      "time_limit_minutes": 38,
+      "reward": 1900,
+      "difficulty": "Hard",
+      "weather": "Rain",
+      "traffic": "Light",
+      "required_bus": "Any Coach",
+      "enabled": true,
+      "time": "night"
     }
   ]
 }

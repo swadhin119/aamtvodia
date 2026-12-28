@@ -70,5 +70,5 @@ func _draw() -> void:
 		draw_colored_polygon(PackedVector2Array([m + Vector2(h * d, 0), m + Vector2(-h * 0.7 * d, -h), m + Vector2(-h * 0.7 * d, h)]), Color.WHITE)
 		return
 	var font := get_theme_default_font()
-	var w := font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font_px).x
-	draw_string(font, Vector2((size.x - w) * 0.5, size.y * 0.5 + font_px * 0.36), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, font_px, Color.WHITE)
+	var w := font.get_string_size(tr(caption), HORIZONTAL_ALIGNMENT_LEFT, -1, font_px).x
+	draw_string(font, Vector2((size.x - w) * 0.5, size.y * 0.5 + font_px * 0.36), tr(caption), HORIZONTAL_ALIGNMENT_LEFT, -1, font_px, Color.WHITE)

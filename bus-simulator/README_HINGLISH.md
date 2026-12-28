@@ -3,10 +3,13 @@
 Godot 4.8 (Standard) + GDScript, Android ke liye.
 
 ## Game
-- Missions: `Temple City Passenger Run` (left-side traffic) aur `Alpine Scenic Coach Route` (fog, right-side traffic), plus Free Drive
-- Green box mein ruko, passengers chadhao, phir amber box wale stop tak time ke andar pahuncho
-- Crash par ₹100 fine. Kamai se `High Torque Coach` kharido, usse Alpine mission khulta hai
-- Traffic, minimap, 3 camera views, automatic gears, brake lights, engine aur horn sound, auto-save
+- 4.8 x 4.8 km open map, 38 km se zyada sadak: temple city, harbour city, samudra kinara, bay bridge, highway aur alpine pahad
+- Sirf bus ke aas-paas ka map load rehta hai. Aage badhne par peeche ka hissa hat jata hai, wapas aane par phir ban jata hai
+- 4 missions + Free Drive (din, shaam, raat, baarish)
+- Hare bay mein ruko, passengers chadhao, phir time ke andar destination pahuncho. Takkar par ₹100 fine
+- Full map par stop dabao to GPS route ban jata hai; minimap aur cockpit screen par bhi dikhta hai
+- Garage: 2 buses, apna rang aur metallic paint. Kamai se `High Torque Coach` lo, usse Alpine mission khulta hai
+- English / Hindi, graphics Low / Medium / High / Ultra, FPS counter
 
 ## Controls
 | Phone | PC |
@@ -14,7 +17,9 @@ Godot 4.8 (Standard) + GDScript, Android ke liye.
 | Arrow buttons | A / D ya Left / Right |
 | GO | W / Up |
 | BRAKE (rukne ke baad reverse) | S / Down |
-| View / Reset / Pause | C / R / Esc |
+| View / Reset / Lights / Pause | C / R / L / Esc |
+| Minimap dabao = full map | M |
+| Screen par ungli ghumao = idhar-udhar dekho | |
 
 ## Chalana
 Godot 4.8 mein `project.godot` import karo aur F5 dabao.
@@ -27,12 +32,14 @@ Godot 4.8 mein `project.godot` import karo aur F5 dabao.
 Play Store ke liye apna release keystore banao aur sambhal ke rakho.
 
 ## Files
-- `data/missions.json`, `data/buses.json`: missions aur buses yahin se badlo
-- `scripts/world.gd`: road, scenery, stops
-- `scripts/bus_controller.gd`: driving aur bus model
+- `data/`: missions aur buses yahin se badlo
+- `scripts/world.gd`: map streaming, sadak, GPS route
+- `scripts/mats.gd`, `scripts/sky.gd`: PBR materials, mausam, graphics levels
+- `scripts/bus_controller.gd`: driving, suspension, lights
 - `scripts/main.gd`: missions, HUD, menu
+- `tools/`: models (Blender 4), textures aur map banane wali scripts; `coach_high_poly.blend` source model hai
 - `tests/`: touch input se poora game khelne wale tests
 
-      godot --headless --fixed-fps 60 --path . res://tests/drive_test.tscn -- ui   # ya 0, 1
+      godot --headless --fixed-fps 60 --path . res://tests/drive_test.tscn -- ui   # ya stream, 0, 1, 2, 3
 
-Saare models, textures aur sounds code se bante hain, isliye koi third-party asset licence nahi lagta.
+Models, textures aur sounds code se bante hain. Font Rajdhani hai (SIL Open Font License, `assets/fonts/OFL.txt`).

@@ -1,0 +1,362 @@
+class_name Mats
+extends RefCounted
+## Material library. Imported meshes only carry material names; the real PBR setup lives here.
+
+const T := "res://assets/tex/%s.png"
+const COMMON := "
+shader_type spatial;
+global uniform float wetness; global uniform float night;
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+varying vec3 wp;
+"
+const ROAD := COMMON + "
+uniform sampler2D alb : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D nrm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float tile = 8.0; uniform float rough = 0.0; uniform float gain = 1.0;
+void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; TANGENT = vec3(1.0, 0.0, 0.0); BINORMAL = vec3(0.0, 0.0, 1.0); NORMAL = vec3(0.0, 1.0, 0.0); }
+void fragment() {
+	vec2 uv = wp.xz / tile;
+	vec4 a = texture(alb, uv);
+	float big = texture(noise_tex, wp.xz / 71.0).r;
+	vec3 c = a.rgb * gain * (0.72 + 0.56 * big);
+	float r = rough > 0.0 ? rough : a.a;
+	float puddle = smoothstep(0.50, 0.66, texture(noise_tex, wp.xz / 23.0).r) * wetness;
+	ALBEDO = c * mix(1.0, 0.52, wetness);
+	ROUGHNESS = mix(mix(r, 0.30, wetness * 0.8), 0.04, puddle);
+	SPECULAR = mix(0.4, 0.6, wetness);
+	EMISSION = c * vec3(0.55, 0.62, 0.85) * smoothstep(0.5, 1.0, night) * 0.9; // City glow, so night roads stay readable.
+	NORMAL_MAP = texture(nrm, uv).rgb; NORMAL_MAP_DEPTH = mix(0.9, 0.05, puddle);
+}
+"
+const MARK := COMMON + "
+render_mode skip_vertex_transform;
+uniform vec3 tint : source_color = vec3(0.85);
+void vertex() {
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	VERTEX = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz * 0.9985; // Pulled toward the eye: no z-fighting.
+	NORMAL = normalize(MODELVIEW_NORMAL_MATRIX * vec3(0.0, 1.0, 0.0));
+}
+void fragment() {
+	float worn = texture(noise_tex, wp.xz / 3.1).g * 0.6 + texture(noise_tex, wp.xz / 9.0).r * 0.6;
+	ALBEDO = tint * mix(0.45, 1.0, smoothstep(0.38, 0.62, worn)) * mix(1.0, 0.8, wetness);
+	ROUGHNESS = mix(0.7, 0.25, wetness);
+}
+"
+const CONCRETE := COMMON + "
+uniform vec3 tint : source_color = vec3(0.56, 0.55, 0.52);
+varying vec3 vp;
+void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; vp = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+void fragment() {
+	NORMAL = normalize(cross(dFdx(vp), dFdy(vp)));
+	float n = texture(noise_tex, wp.xz / 7.0 + wp.y / 5.0).r;
+	ALBEDO = tint * (0.7 + 0.5 * n) * mix(1.0, 0.65, wetness); ROUGHNESS = mix(0.9, 0.5, wetness);
+}
+"
+const TERRAIN := COMMON + "
+uniform sampler2D grass : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D rock : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D dirt : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D paving : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D loaded : filter_nearest, repeat_disable;
+uniform bool far = false;
+varying vec3 wn; varying float urban;
+void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; wn = NORMAL; urban = COLOR.r; }
+void fragment() {
+	if (far && texture(loaded, (wp.xz + 2400.0) / 4800.0).r > 0.5) { discard; }
+	float n = texture(noise_tex, wp.xz / 130.0).r, m = texture(noise_tex, wp.xz / 17.0).r;
+	float steep = smoothstep(0.80, 0.62, wn.y + (n - 0.5) * 0.3);
+	float high = smoothstep(150.0, 230.0, wp.y + (n - 0.5) * 120.0);
+	vec3 g = mix(texture(grass, wp.xz / 5.0).rgb, texture(grass, wp.xz / 37.0).rgb, 0.45) * (0.8 + 0.6 * n);
+	g = mix(g, g * vec3(0.62, 0.78, 0.6), smoothstep(-700.0, -1200.0, wp.z));
+	vec3 r = mix(texture(rock, wp.xz / 23.0).rgb, texture(rock, vec2(wp.x + wp.z, wp.y * 1.4) / 31.0).rgb, 0.6) * (0.85 + 0.7 * m);
+	vec3 s = texture(dirt, wp.xz / 4.0).rgb;
+	vec3 c = mix(g, r, max(steep, high * 0.75));
+	c = mix(c, vec3(0.80, 0.84, 0.90), smoothstep(250.0, 330.0, wp.y + (n - 0.5) * 150.0) * smoothstep(0.45, 0.72, wn.y));
+	c = mix(c, s * vec3(1.25, 1.2, 1.05), smoothstep(5.5, 3.0, wp.y + (m - 0.5) * 2.0));
+	c = mix(c, mix(s * 0.75, texture(paving, wp.xz / 6.0).rgb * 0.62, 0.7), urban);
+	ALBEDO = c * mix(1.0, 0.6, wetness); ROUGHNESS = mix(0.96, 0.55, wetness); SPECULAR = 0.25;
+}
+"
+const FACADE := COMMON + "
+uniform sampler2D alb : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D nrm : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform vec2 panes = vec2(4.0); uniform float metal = 0.0; uniform float sign_glow = 0.0;
+varying vec3 tint; varying float seed;
+void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; tint = COLOR.rgb; seed = fract(dot(MODEL_MATRIX[3].xz, vec2(0.0137, 0.0211))); }
+void fragment() {
+	vec4 a = texture(alb, UV);
+	float g = smoothstep(0.35, 0.75, a.a);
+	float lum = max(tint.r, max(tint.g, tint.b));
+	ALBEDO = a.rgb * mix(tint, vec3(lum), g);
+	ROUGHNESS = mix(0.86, 0.07, g); METALLIC = g * metal; SPECULAR = mix(0.4, 0.9, g);
+	NORMAL_MAP = texture(nrm, UV).rgb; NORMAL_MAP_DEPTH = mix(1.0, 0.25, g);
+	vec2 id = floor(UV * panes);
+	float h = fract(sin(dot(id + seed * 57.0, vec2(12.9898, 78.233))) * 43758.5453);
+	vec3 warm = mix(vec3(1.0, 0.62, 0.28), vec3(0.85, 0.92, 1.0), step(0.82, fract(h * 7.3)));
+	float lit = step(0.72, h) * (0.5 + 0.5 * fract(h * 13.7));
+	EMISSION = g * night * lit * warm * 0.85 * (0.35 + 3.0 * a.rgb);
+	float s = sign_glow * smoothstep(0.3, 0.42, a.a) * (1.0 - smoothstep(0.5, 0.6, a.a));
+	EMISSION += s * night * a.rgb * 1.8;
+}
+"
+const FARBLD := COMMON + "
+uniform sampler2D alb : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D loaded : filter_nearest, repeat_disable;
+varying vec3 tint; varying vec3 lp; varying vec3 ln;
+void vertex() {
+	vec3 s = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
+	lp = (VERTEX + 0.5) * s; ln = NORMAL; tint = COLOR.rgb;
+	if (textureLod(loaded, (MODEL_MATRIX[3].xz + 2400.0) / 4800.0, 0.0).r > 0.5) { VERTEX = vec3(0.0); }
+}
+void fragment() {
+	vec4 a = texture(alb, vec2(abs(ln.x) > 0.5 ? lp.z : lp.x, -lp.y) / 12.8);
+	ALBEDO = ln.y > 0.5 ? tint * 0.4 : a.rgb * tint; ROUGHNESS = mix(0.9, 0.3, a.a);
+	EMISSION = vec3(1.0, 0.7, 0.4) * night * a.a * step(0.5, fract(sin(dot(floor(vec2(lp.x + lp.z, lp.y) / 3.2), vec2(12.98, 78.2))) * 4375.5)) * 0.4;
+}
+"
+const LEAF := COMMON + "
+render_mode cull_disabled;
+uniform sampler2D alb : source_color, filter_linear_mipmap, repeat_disable;
+uniform float crown = 4.0; uniform float sway = 1.0; uniform vec3 tint = vec3(1.0);
+varying vec3 soft; varying float ao;
+void vertex() {
+	soft = normalize(VERTEX - vec3(0.0, crown, 0.0) + vec3(0.0, 0.6, 0.0)); ao = COLOR.r;
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float t = TIME * 1.3 + wp.x * 0.13 + wp.z * 0.11;
+	VERTEX.xz += (vec2(sin(t), cos(t * 0.8)) * 0.035 + vec2(sin(t * 3.7 + VERTEX.y * 3.0), cos(t * 4.1 + VERTEX.x * 3.0)) * 0.014) * sway * max(VERTEX.y, 0.0) * 0.3;
+	NORMAL = normalize(mix(NORMAL * sign(dot(NORMAL, soft) + 0.001), soft, 0.75));
+}
+void fragment() {
+	vec4 a = texture(alb, UV);
+	if (a.a < 0.42) { discard; }
+	NORMAL = normalize(FRONT_FACING ? NORMAL : -NORMAL);
+	float v = texture(noise_tex, wp.xz / 47.0).g;
+	ALBEDO = a.rgb * tint * ao * (0.85 + 0.4 * v); ROUGHNESS = 0.62; SPECULAR = 0.25;
+	BACKLIGHT = a.rgb * vec3(0.55, 0.65, 0.2) * ao;
+}
+"
+const PERSON := COMMON + "
+uniform bool walks = true;
+varying vec3 tint;
+void vertex() {
+	// Baked by tools/mk.py: sRGB base colour in UV and UV2.x, dye amount in UV2.y (V is flipped by glTF).
+	vec3 base = pow(vec3(UV.x, 1.0 - UV.y, UV2.x), vec3(2.2));
+	tint = mix(base, base * (0.25 + COLOR.rgb), 1.0 - UV2.y);
+	if (walks) {
+		// Pedestrians pace a long narrow oval on the pavement; legs and arms swing from the hips.
+		float seed = fract(dot(MODEL_MATRIX[3].xz, vec2(0.371, 0.713)));
+		float a = TIME * (0.16 + 0.05 * seed) + seed * 6.28;
+		float step_ = sin(TIME * 7.4 + seed * 40.0) * sign(VERTEX.x);
+		VERTEX.z += step_ * 0.30 * max(0.0, 0.95 - VERTEX.y) * step(VERTEX.y, 0.95);
+		VERTEX.z -= step_ * 0.35 * max(0.0, 1.4 - VERTEX.y) * step(0.17, abs(VERTEX.x)) * step(0.84, VERTEX.y);
+		vec2 d = normalize(vec2(-0.5 * sin(a), 7.0 * cos(a)));
+		mat2 r = mat2(vec2(-d.y, d.x), vec2(-d.x, -d.y));
+		VERTEX.xz = r * VERTEX.xz + vec2(0.5 * cos(a), 7.0 * sin(a)); NORMAL.xz = r * NORMAL.xz;
+	}
+}
+void fragment() { ALBEDO = tint; ROUGHNESS = 0.85; }
+"
+## Merged plain parts: colour in vertex colours, roughness and metalness in UV2.
+const PLAIN := COMMON + "
+varying vec3 tint;
+void vertex() { tint = COLOR.rgb; }
+void fragment() { ALBEDO = tint; ROUGHNESS = UV2.x; METALLIC = 1.0 - UV2.y; }
+"
+const WATER := COMMON + "
+void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; TANGENT = vec3(1.0, 0.0, 0.0); BINORMAL = vec3(0.0, 0.0, 1.0); }
+uniform sampler2D waves : hint_normal, filter_linear_mipmap, repeat_enable;
+void fragment() {
+	vec3 a = texture(waves, wp.xz / 19.0 + TIME * vec2(0.012, 0.008)).rgb, b = texture(waves, wp.zx / 47.0 - TIME * vec2(0.006, 0.009)).rgb;
+	float f = pow(1.0 - max(dot(NORMAL, VIEW), 0.0), 4.0);
+	ALBEDO = mix(vec3(0.02, 0.09, 0.11), vec3(0.05, 0.13, 0.17), f) * (1.0 - 0.7 * night); ROUGHNESS = 0.06; SPECULAR = 0.8; METALLIC = 0.0;
+	NORMAL_MAP = mix(a, b, 0.5); NORMAL_MAP_DEPTH = 0.35 * smoothstep(900.0, 60.0, length(VERTEX)) + 0.05;
+}
+"
+## Bus body. pass_id 0: painted metal, 1: tinted glass, 2: cabin lining seen from inside.
+const BUS := "
+uniform vec3 paint : source_color = vec3(0.6, 0.05, 0.04); uniform vec3 accent : source_color = vec3(0.9, 0.65, 0.2);
+uniform float flake = 0.6; uniform float head = 0.0; uniform float brake = 0.0; uniform float cabin = 0.0;
+uniform sampler2D mask : filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D lamp : filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D nrm : filter_linear_mipmap_anisotropic, repeat_disable;
+varying float ao;
+"
+const BUS_PAINT := COMMON + BUS + "
+varying vec3 op;
+void vertex() { ao = COLOR.r; op = VERTEX; }
+void fragment() {
+	vec4 m = texture(mask, UV); vec3 l = texture(lamp, UV).rgb; vec3 n = texture(nrm, UV).rgb;
+	if (m.a < 0.5 || (m.r > 0.5 && l.r + l.g < 0.2)) { discard; }
+	float trim = m.b * (1.0 - m.g), chrome = smoothstep(0.2, 0.6, l.b);
+	float sparkle = texture(noise_tex, op.zy * 23.0 + op.x * 11.0).g;
+	vec3 c = mix(paint, accent, smoothstep(0.35, 0.65, m.g));
+	c *= 1.0 + (sparkle - 0.5) * 0.9 * flake;
+	c = mix(c, vec3(0.012, 0.013, 0.015), smoothstep(0.35, 0.65, trim));
+	c = mix(c, vec3(0.78, 0.79, 0.81), chrome);
+	float dust = smoothstep(1.0, 0.3, op.y) * 0.25 * texture(noise_tex, op.zy * 0.7).r;
+	c = mix(c, vec3(0.24, 0.21, 0.17), dust * (1.0 - chrome));
+	float metal = mix(flake * 0.75, 0.0, smoothstep(0.35, 0.65, trim));
+	ALBEDO = c * n.b * mix(0.55, 1.0, ao); METALLIC = mix(metal, 1.0, chrome);
+	ROUGHNESS = mix(mix(0.30, 0.16, smoothstep(0.35, 0.65, trim)), 0.08, chrome) + dust;
+	CLEARCOAT = 1.0 - chrome; CLEARCOAT_ROUGHNESS = 0.05;
+	NORMAL_MAP = vec3(n.rg, 1.0); NORMAL_MAP_DEPTH = 0.8;
+	AO = ao * mix(0.55, 1.0, smoothstep(0.4, 3.4, op.y)); AO_LIGHT_AFFECT = 0.3;
+	vec3 red = l.g > 0.75 ? vec3(1.0, 0.03, 0.02) * (0.10 + 0.5 * head + 4.0 * brake) : vec3(1.0, 0.38, 0.03) * (0.12 + 0.7 * head) * step(0.25, l.g);
+	ALBEDO = mix(ALBEDO, l.g > 0.75 ? vec3(0.4, 0.01, 0.01) : vec3(0.6, 0.2, 0.02), smoothstep(0.25, 0.45, l.g));
+	ALBEDO = mix(ALBEDO, vec3(0.8), smoothstep(0.3, 0.6, l.r));
+	EMISSION = red * smoothstep(0.25, 0.45, l.g) + vec3(0.86, 0.94, 1.0) * smoothstep(0.3, 0.6, l.r) * (0.35 + 5.0 * head);
+}
+"
+const BUS_GLASS := COMMON + BUS + "
+render_mode blend_mix, depth_draw_never, cull_disabled, specular_schlick_ggx;
+varying vec3 op;
+void vertex() { ao = COLOR.r; op = VERTEX; }
+void fragment() {
+	vec4 m = texture(mask, UV); vec3 l = texture(lamp, UV).rgb;
+	if (m.a < 0.5 || m.r < 0.5 || l.r + l.g > 0.2) { discard; }
+	bool front = op.z < -5.0;
+	float f = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 4.0);
+	ALBEDO = vec3(0.012, 0.016, 0.018); METALLIC = 0.0; SPECULAR = 0.9; ROUGHNESS = 0.03;
+	ALPHA = FRONT_FACING ? mix(front ? 0.42 : 0.62, 0.96, f) * mix(1.0, 0.65, cabin) : (front ? 0.03 : 0.34);
+	if (wetness > 0.01 && !FRONT_FACING) {
+		// Droplets running down the glass, cleared by the wipers' arc.
+		vec2 g = vec2(op.x + op.z, op.y) * 26.0; float hash = fract(sin(dot(floor(g), vec2(41.3, 289.1))) * 43758.5);
+		vec2 q = fract(g + vec2(0.0, TIME * 0.25 * step(0.8, hash))) - 0.5;
+		float drop = smoothstep(0.30 * hash, 0.05, length(q)) * step(0.45, hash) * wetness;
+		ALPHA = max(ALPHA, drop * 0.35); ALBEDO = mix(ALBEDO, vec3(0.55, 0.6, 0.65), drop);
+	}
+}
+"
+const BUS_INNER := COMMON + BUS + "
+render_mode cull_front;
+void vertex() { ao = COLOR.r; }
+void fragment() {
+	vec4 m = texture(mask, UV); if (m.a < 0.5 || m.r > 0.5) { discard; }
+	ALBEDO = vec3(0.34, 0.33, 0.31); ROUGHNESS = 0.9; NORMAL = -NORMAL;
+}
+"
+const POOL := COMMON + "
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, fog_disabled;
+uniform vec3 tint : source_color = vec3(1.0, 0.72, 0.4); uniform bool beam = false;
+void vertex() { if (night < 0.05) { VERTEX = vec3(0.0); } }
+void fragment() {
+	vec2 q = UV * 2.0 - 1.0;
+	float a = beam ? smoothstep(1.0, 0.0, abs(q.x) / (0.35 + 0.65 * UV.y)) * smoothstep(0.0, 0.12, UV.y) * pow(1.0 - UV.y, 1.5) : pow(max(0.0, 1.0 - length(q)), 1.8);
+	ALBEDO = tint * a * night * (0.55 + 0.35 * wetness);
+}
+"
+const RAIN := "
+shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
+uniform float amount = 0.0; global uniform float night;
+float layer(vec2 uv, float s, float sp) {
+	vec2 g = uv * vec2(90.0, 5.0) * s; float c = floor(g.x); float h = fract(sin(c * 91.7 + s * 13.0) * 43758.5);
+	g.y += TIME * sp * (0.8 + h * 0.5) + h * 17.0; float r = fract(sin(dot(vec2(c, floor(g.y)), vec2(12.9, 78.2))) * 43758.5);
+	return step(0.62, r) * smoothstep(0.5, 0.35, abs(fract(g.x) - 0.5) * 6.0) * smoothstep(0.0, 0.5, fract(g.y)) * smoothstep(1.0, 0.7, fract(g.y));
+}
+void fragment() { float a = layer(UV, 1.0, -9.0) + layer(UV + 0.37, 1.8, -12.0) * 0.6; ALBEDO = mix(vec3(0.75, 0.8, 0.86), vec3(0.3, 0.33, 0.38), night); ALPHA = a * 0.22 * amount * smoothstep(0.0, 0.2, UV.y) * smoothstep(1.0, 0.8, UV.y); }
+"
+
+static var _lib := {}
+static var _meshes := {}
+static var loaded_map: ImageTexture
+
+static func tex(n: String) -> Texture2D:
+	return load(T % n)
+
+static func shader(code: String, params := {}) -> ShaderMaterial:
+	var key := "shader:%d" % code.hash()
+	if not _lib.has(key):
+		var s := Shader.new()
+		s.code = code
+		_lib[key] = s
+	var m := ShaderMaterial.new()
+	m.shader = _lib[key]
+	m.set_shader_parameter("noise_tex", tex("noise"))
+	for k: String in params:
+		m.set_shader_parameter(k, params[k])
+	return m
+
+static func std(color: Color, rough: float, metal := 0.0, emit := 0.0, texture := "", uv := 1.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	m.roughness = rough
+	m.metallic = metal
+	m.vertex_color_use_as_albedo = true
+	if texture != "":
+		m.albedo_texture = tex(texture)
+		m.uv1_scale = Vector3(uv, uv, 1)
+	if emit > 0.0:
+		m.emission_enabled = true
+		m.emission = color
+		m.emission_energy_multiplier = emit
+	return m
+
+static func get_mat(n: String) -> Material:
+	if not _lib.has(n):
+		_lib[n] = _make(n)
+		(_lib[n] as Material).resource_name = n  # Kept, so that dressing a cached mesh again is harmless.
+	return _lib[n]
+
+static func _make(n: String) -> Material:
+	if n.begins_with("f_"):
+		return shader(FACADE, {"alb": tex(n), "nrm": tex(n + "_n"), "panes": Vector2(8, 4) if n == "f_glass" else Vector2(4, 4),
+			"metal": 0.55 if n == "f_glass" else 0.25, "sign_glow": 1.0 if n == "f_shop" else 0.0})
+	match n:
+		"asphalt": return shader(ROAD, {"alb": tex("asphalt"), "nrm": tex("asphalt_n"), "tile": 9.0, "gain": 1.35})
+		"paving": return shader(ROAD, {"alb": tex("paving"), "nrm": tex("paving_n"), "tile": 4.0, "rough": 0.85, "gain": 0.95})
+		"median": return shader(ROAD, {"alb": tex("grass"), "nrm": tex("grass_n"), "tile": 3.0, "rough": 0.95, "gain": 1.2})
+		"white": return shader(MARK, {"tint": Color(0.86, 0.86, 0.83)})
+		"yellow": return shader(MARK, {"tint": Color(0.88, 0.60, 0.10)})
+		"kerb": return shader(CONCRETE)
+		"terrain", "terrain_far":
+			return shader(TERRAIN, {"grass": tex("grass"), "rock": tex("rock"), "dirt": tex("dirt"), "paving": tex("paving"), "far": n == "terrain_far", "loaded": loaded_map})
+		"far_buildings": return shader(FARBLD, {"alb": tex("f_office"), "loaded": loaded_map})
+		"water": return shader(WATER, {"waves": tex("grass_n")})
+		"leaf_broad": return shader(LEAF, {"alb": tex("leaf_broad"), "crown": 4.4, "tint": Vector3(0.95, 0.95, 0.9)})
+		"leaf_pine": return shader(LEAF, {"alb": tex("leaf_pine"), "crown": 2.0, "tint": Vector3(1.35, 1.35, 1.3), "sway": 0.4})
+		"leaf_palm": return shader(LEAF, {"alb": tex("leaf_palm"), "crown": 6.5})
+		"leaf_grass": return shader(LEAF, {"alb": tex("leaf_grass"), "crown": -0.5, "sway": 3.0})
+		"flat": return shader(PLAIN)
+		"person": return shader(PERSON)
+		"pool": return shader(POOL)
+		"beam": return shader(POOL, {"beam": true, "tint": Color(0.85, 0.92, 1.0)})
+		"bark": return std(Color.WHITE, 0.95, 0.0, 0.0, "bark", 2.0)
+		"roof": return std(Color(0.8, 0.78, 0.75), 0.95, 0.0, 0.0, "rock", 0.7)
+		"stone": return std(Color(1.75, 0.98, 0.68), 0.9, 0.0, 0.0, "rock", 0.7)
+		"stone_pale": return std(Color(1.7, 1.52, 1.25), 0.9, 0.0, 0.0, "rock", 0.5)
+		"rock": return std(Color(1.15, 1.12, 1.05), 0.95, 0.0, 0.0, "rock", 1.0)
+		"timber": return std(Color(1.0, 0.72, 0.5), 0.85, 0.0, 0.0, "bark", 1.0)
+		"tiles": return std(Color(1.1, 0.48, 0.34), 0.8, 0.0, 0.0, "paving", 1.0)
+		"led_green": return std(Color(0.2, 1.0, 0.45), 0.5, 0.0, 1.6)
+		"led_white": return std(Color(0.9, 0.95, 1.0), 0.5, 0.0, 1.0)
+		"led_red": return std(Color(1.0, 0.16, 0.08), 0.5, 0.0, 1.8)
+		"screen_blue": return std(Color(0.2, 0.5, 0.9), 0.3, 0.0, 1.0)
+		"cabin_light": return std(Color(1.0, 0.94, 0.82), 0.5, 0.0, 0.5)
+		"lamp_white": return std(Color(0.95, 0.97, 1.0), 0.15, 0.0, 1.0)
+		"lamp_red": return std(Color(0.7, 0.02, 0.02), 0.2, 0.0, 0.8)
+		"lamp_street": return std(Color(1.0, 0.8, 0.55), 0.3, 0.0, 0.1)
+		"gauges", "plate":
+			var g := std(Color.WHITE, 0.35, 0.0, 0.0, n)
+			g.vertex_color_use_as_albedo = false
+			if n == "gauges":
+				g.emission_enabled = true
+				g.emission_texture = tex(n)
+				g.emission_energy_multiplier = 0.9
+			return g
+	return std(Color(0.5, 0.5, 0.5), 0.8)
+
+## First mesh of an imported model with library materials applied.
+static func mesh(n: String) -> Mesh:
+	if not _meshes.has(n):
+		var s: Node = (load("res://assets/models/%s.glb" % n) as PackedScene).instantiate()
+		var found := s.find_children("*", "MeshInstance3D", true, false)
+		_meshes[n] = dress((found[0] as MeshInstance3D).mesh)
+		s.free()
+	return _meshes[n]
+
+static func dress(m: Mesh) -> Mesh:
+	for i in m.get_surface_count():
+		var old := m.surface_get_material(i)
+		m.surface_set_material(i, get_mat(old.resource_name if old else ""))
+	return m

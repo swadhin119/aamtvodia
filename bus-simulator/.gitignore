@@ -2,5 +2,6 @@
 build/
 *.keystore
 *.uid
-*.import
 android/
+*.blend1
+__pycache__/

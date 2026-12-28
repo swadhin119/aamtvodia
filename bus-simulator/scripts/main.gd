@@ -1,22 +1,27 @@
 class_name Game
 extends Node3D
-## Game flow: menu, mission stages, HUD and saved progress.
+## Game flow: menu, garage, missions, HUD, map and saved progress.
 
 enum Stage {MENU, FREE, TO_START, BOARDING, DRIVING, ALIGHTING, DONE}
 
 const SAVE_PATH := "user://save.json"
 ## Mission files use timetable minutes; one of those is this many real seconds.
-const SECONDS_PER_MINUTE := 6.0
+const SECONDS_PER_MINUTE := 12.0
 const CRASH_FINE := 100
 const SECONDS_PER_PASSENGER := 0.2
+const LOOKS := [["Day", "day"], ["Sunset", "sunset"], ["Night", "night"], ["Rain", "rain"], ["Night rain", "night_rain"]]
+const LEVELS := ["Low", "Medium", "High", "Ultra"]
 
 var missions: Array = []
 var buses: Array = []
 var coins := 0
 var owned: Array = ["city"]
 var selected := "city"
+var paints := {}
+var options := {"quality": 1, "sound": true, "fps": false, "language": "en", "look": 0}
 
 var world: BusWorld
+var sky: SkyRig
 var bus: BusController
 var traffic: Traffic
 var camera: FollowCamera
@@ -25,175 +30,291 @@ var mission: Dictionary = {}
 var time_left := 0.0
 var aboard := 0.0
 var crashes := 0
+var goal := ""
+var busy := false
+var route_m := 0.0
 
 var _ui: Control
 var _hud: Control
 var _menu: Control
+var _map_screen: Control
 var _dialog: Control
+var _cover: ColorRect
 var _speed: Label
 var _gear: Label
 var _title: Label
 var _task: Label
 var _timer: Label
 var _toast: Label
+var _fps: Label
 var _toast_time := 0.0
-var _map: Minimap
+var _mini: MapView
+var _nav: MapView
+var _big: MapView
+var _route_edge := -1
+var _bay: MeshInstance3D
 
 func _ready() -> void:
+	Strings.install()
 	missions = _load("res://data/missions.json").get("missions", []).filter(func(m: Dictionary) -> bool: return m.get("enabled", true))
 	buses = _load("res://data/buses.json").get("buses", [])
 	var save := _load(SAVE_PATH)
 	coins = int(save.get("coins", 0))
 	owned = save.get("owned", ["city"])
 	selected = save.get("selected", "city")
+	paints = save.get("paints", {})
+	options.merge(save.get("options", {}), true)
+	TranslationServer.set_locale(options["language"])
+	AudioServer.set_bus_mute(0, not options["sound"])
+	sky = SkyRig.new()
+	add_child(sky)
+	world = BusWorld.new()
+	add_child(world)
+	sky.set_quality(int(options["quality"]), world)
 	camera = FollowCamera.new()
+	camera.world = world
 	add_child(camera)
 	camera.make_current()
+	_build_bay()
 	_build_ui()
 	show_menu()
 
 func _load(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		return {}
-	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
-	return data if data is Dictionary else {}
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return parsed if parsed is Dictionary else {}
 
 func _save() -> void:
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"coins": coins, "owned": owned, "selected": selected}))
+		f.store_string(JSON.stringify({"coins": coins, "owned": owned, "selected": selected, "paints": paints, "options": options}))
 
 func _notification(what: int) -> void:
-	if not is_node_ready():
+	if not is_node_ready() or busy:
 		return
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if stage == Stage.MENU:
-			get_tree().quit()
+		if _map_screen.visible:
+			toggle_map()
+		elif stage == Stage.MENU:
+			if _menu.get_meta("page", "home") == "home":
+				get_tree().quit()
+			else:
+				_page("home")
 		elif stage != Stage.DONE:
 			toggle_pause()
 	elif what == NOTIFICATION_APPLICATION_PAUSED and stage not in [Stage.MENU, Stage.DONE] and not get_tree().paused:
 		toggle_pause()
 
-func _unhandled_key_input(event: InputEvent) -> void:
-	if not event.is_pressed() or event.is_echo() or stage in [Stage.MENU, Stage.DONE]:
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventScreenDrag and not _on_control(event.position):
+		camera.drag(event.relative)
+	if not event is InputEventKey or not event.is_pressed() or event.is_echo() or stage in [Stage.MENU, Stage.DONE] or busy:
 		return
 	match (event as InputEventKey).keycode:
 		KEY_C: camera.next_mode()
 		KEY_R: recover()
+		KEY_M: toggle_map()
+		KEY_L: bus.set_headlights(not bus.headlights)
 		KEY_ESCAPE: toggle_pause()
+
+func _on_control(p: Vector2) -> bool:
+	if not _hud.visible:
+		return false
+	for c in _hud.get_children():
+		if c is HoldButton and (c as Control).get_global_rect().grow(20).has_point(p):
+			return true
+	return false
 
 # --- Level -----------------------------------------------------------------
 
 func bus_spec(id: String) -> Dictionary:
 	for b: Dictionary in buses:
 		if b["id"] == id:
-			return b
+			var s := b.duplicate()
+			s.merge(paints.get(id, {}), true)
+			return s
 	return buses[0]
 
 func can_drive(m: Dictionary) -> bool:
 	var need: String = m.get("required_bus", "Any Coach")
 	return need == "Any Coach" or bus_spec(selected)["name"] == need
 
-func _load_level(region: String, foggy: bool, cars: int) -> void:
-	for n: Node in [world, bus, traffic]:
+func _spawn(at: Transform3D, cars: int) -> void:
+	for n: Node in [bus, traffic]:
 		if is_instance_valid(n):
 			remove_child(n)
 			n.queue_free()
-	world = BusWorld.new()
-	add_child(world)
-	world.setup(region, foggy)
 	bus = BusController.new()
 	add_child(bus)
-	bus.setup(bus_spec(selected), -world.side)
-	bus.place(_lane(10.0))
+	bus.setup(world, bus_spec(selected))
+	bus.place(at)
 	bus.crashed.connect(_on_crash)
+	bus.set_headlights(sky.is_dark())
+	bus.set_probe(SkyRig.QUALITY[sky.quality]["probe"])
+	var vp := SubViewport.new()
+	vp.size = Vector2i(384, 243)
+	vp.disable_3d = true
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_nav = MapView.new()
+	_nav.round_corners = false
+	_nav.size = vp.size
+	_nav.scale_ = 0.75
+	vp.add_child(_nav)
+	bus.attach_nav(vp)
+	world.stream_now(at.origin)
 	traffic = Traffic.new()
 	add_child(traffic)
-	traffic.setup(world, bus, cars)
+	traffic.setup(world, bus, roundi(cars * SkyRig.QUALITY[sky.quality]["cars"]))
+	for v: MapView in [_mini, _nav, _big]:
+		v.world = world
+		v.bus = bus
+		v.traffic = traffic
+	camera.target = bus
 
-func _lane(offset: float) -> Transform3D:
-	return world.road_xform(offset, world.side * BusWorld.LANE)
+func _spot(place: String, back := 0.0) -> Transform3D:
+	var p: Dictionary = world.places[place]
+	var e: int = p["edge"]
+	var s := clampf(p["s"] - back * p["dir"], world.trim(e, false) + 8.0, world.edges[e]["len"] - world.trim(e, true) - 8.0)
+	return world.lane_xform(e, s, int(p["dir"]))
 
-func _start(s: Stage) -> void:
-	get_tree().paused = false
-	_clear_dialog()
+func _begin(s: Stage, at: Transform3D, cars: int, look: String, foggy: bool) -> void:
+	busy = true
+	_cover.visible = true
+	_hud.visible = false
 	_menu.visible = false
-	_hud.visible = true
+	_map_screen.visible = false
+	_clear_dialog()
+	get_tree().paused = false
+	# Two frames, so the loading cover is really on screen before the heavy work starts.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	sky.set_look(look, foggy, 235.0 if s == Stage.MENU else 35.0)
+	_spawn(at, cars)
 	stage = s
 	crashes = 0
 	aboard = 0.0
-	camera.target = bus
-	camera.driver_side = -world.side
+	camera.showroom = s == Stage.MENU
 	camera.set_mode(FollowCamera.Mode.CHASE)
 	camera.snap()
-	_map.setup(world, bus, traffic)
+	_hud.visible = s != Stage.MENU
+	_menu.visible = s == Stage.MENU
+	if s != Stage.MENU:
+		bus.start_engine()
+	_cover.visible = false
+	busy = false
 
 func start_free() -> void:
 	mission = {}
-	_load_level("India", false, 10)
-	_start(Stage.FREE)
-	_map.goal = ""
+	await _begin(Stage.FREE, _spot("Bhubaneswar Bus Terminal"), 22, LOOKS[int(options["look"])][1], false)
+	set_goal("")
+	bus.set_board("Free Drive")
 
 func start_mission(m: Dictionary) -> void:
 	mission = m
-	var cars: int = {"Light": 6, "Normal": 10, "Heavy": 16}.get(m.get("traffic", "Normal"), 10)
-	_load_level(m.get("region", "India"), m.get("weather", "Clear") == "Fog", cars)
-	world.add_stop("start", 70.0, m["start"], Ui.GREEN)
-	world.add_stop("end", world.length * 0.8, m["destination"], Ui.AMBER)
+	var cars: int = {"Light": 14, "Normal": 22, "Heavy": 30}.get(m.get("traffic", "Normal"), 22)
+	var look: String = m.get("time", "day")
+	if m.get("weather") == "Rain":
+		look = "night_rain" if look == "night" else "rain"
+	await _begin(Stage.TO_START, _spot(m["start"], 48.0), cars, look, m.get("weather") == "Fog")
 	time_left = float(m["time_limit_minutes"]) * SECONDS_PER_MINUTE
-	_start(Stage.TO_START)
-	_map.goal = "start"
-	toast("Stop inside the green box to pick up passengers")
+	set_goal(m["start"])
+	bus.set_board((m["destination"] as String).trim_suffix(" Bus Stand"))
+	toast(tr("Stop inside the marked bay"))
 
 func recover() -> void:
-	var o := world.offset_of(bus.global_position)
-	traffic.clear_near(o)
-	bus.place(_lane(o))
+	var h := world.nearest(Vector2(bus.global_position.x, bus.global_position.z), 8)
+	if h.is_empty():
+		return
+	var fwd := Vector2(-bus.global_basis.z.x, -bus.global_basis.z.z)
+	var x := world.lane_xform(h["edge"], h["s"], 1 if fwd.dot(h["dir"]) >= 0.0 else -1)
+	traffic.clear_near(x.origin)
+	bus.place(x)
 	camera.snap()
+
+func set_goal(n: String) -> void:
+	goal = n
+	_route_edge = -1
+	for v: MapView in [_mini, _nav, _big]:
+		v.goal = n
+		v.path = PackedVector2Array()
+	_bay.visible = n != ""
+	if n != "":
+		var x := _spot(n)
+		_bay.global_transform = x.translated(Vector3.UP * 0.05)
+	_update_route()
+
+func _update_route() -> void:
+	if goal == "":
+		route_m = 0.0
+		return
+	var here := Vector2(bus.global_position.x, bus.global_position.z)
+	var h := world.nearest(here, 6)
+	if h.is_empty():
+		return
+	var place: Dictionary = world.places[goal]
+	var r := world.route(here, Vector2(-bus.global_basis.z.x, -bus.global_basis.z.z), place)
+	if r.is_empty():
+		return
+	var p := world.route_path(r, here, place)
+	route_m = 0.0
+	for i in range(1, p.size()):
+		route_m += p[i].distance_to(p[i - 1])
+	for v: MapView in [_mini, _nav, _big]:
+		v.path = p
 
 func _on_crash(_impact: float) -> void:
 	if stage == Stage.FREE:
-		toast("Crash!")
+		toast(tr("Crash!"))
 	elif stage in [Stage.TO_START, Stage.BOARDING, Stage.DRIVING]:
 		crashes += 1
-		toast("Crash! Fine: ₹%d" % CRASH_FINE)
+		toast("%s ₹%d" % [tr("Crash! Fine:"), CRASH_FINE])
 
-func at_stop(key: String) -> bool:
-	var rel := _lane(world.stops[key]).affine_inverse() * bus.global_position
-	return absf(rel.x) < 2.6 and absf(rel.z) < 7.0 and absf(bus.current_speed_kmh) < 1.0
+func at_stop(n: String) -> bool:
+	var rel := _spot(n).affine_inverse() * bus.global_position
+	return absf(rel.x) < 2.6 and absf(rel.z) < 8.0 and absf(bus.current_speed_kmh) < 1.0
 
 func reward() -> int:
 	var full := int(mission["reward"])
 	return maxi(full / 4, full - crashes * CRASH_FINE)
 
 func _physics_process(delta: float) -> void:
+	if busy or not is_instance_valid(bus):
+		return
+	world.stream(bus.global_position)
 	if stage in [Stage.MENU, Stage.DONE]:
 		return
-	if world.distance_to_road(bus.global_position) > 130.0:
+	var p := bus.global_position
+	if absf(p.x) > world.half - 60.0 or absf(p.z) > world.half - 60.0 or world.surface(p.x, p.z) < 0.4:
 		recover()
-		toast("Back on the road")
+		toast(tr("Back on the road"))
+	if goal != "" and Engine.get_physics_frames() % 60 == 0:
+		_update_route()
 	if stage == Stage.FREE:
+		if goal != "" and at_stop(goal):
+			toast(tr("Arrived!"))
+			set_goal("")
 		return
 	var total := float(mission["passengers"])
 	match stage:
 		Stage.TO_START:
-			if at_stop("start"):
+			if at_stop(mission["start"]):
 				stage = Stage.BOARDING
 		Stage.BOARDING:
-			if at_stop("start"):
+			if at_stop(mission["start"]):
 				aboard = minf(total, aboard + delta / SECONDS_PER_PASSENGER)
-				world.set_crowd("start", 1.0 - aboard / total)
+				bus.set_riders(int(aboard))
 				if aboard >= total:
 					stage = Stage.DRIVING
-					_map.goal = "end"
-					toast("All aboard! Drive to %s" % mission["destination"])
+					set_goal(mission["destination"])
+					toast(tr("All aboard!"))
 		Stage.DRIVING:
-			if at_stop("end"):
+			if at_stop(mission["destination"]):
 				stage = Stage.ALIGHTING
 		Stage.ALIGHTING:
-			if at_stop("end"):
+			if at_stop(mission["destination"]):
 				aboard = maxf(0.0, aboard - delta / SECONDS_PER_PASSENGER)
-				world.set_crowd("end", 1.0 - aboard / total)
+				bus.set_riders(int(aboard))
 				if aboard <= 0.0:
 					_finish(true)
 	# The clock runs only while driving with passengers.
@@ -206,17 +327,17 @@ func _finish(won: bool) -> void:
 	stage = Stage.DONE
 	bus.release_all()
 	_hud.visible = false
+	_map_screen.visible = false
 	get_tree().paused = true
 	var lines: Array[String] = []
 	if won:
 		coins += reward()
 		_save()
-		lines = ["Passengers: %d" % int(mission["passengers"]), "Time left: %s" % _clock(time_left),
-			"Crashes: %d" % crashes, "Earned: ₹%d" % reward()]
+		lines = ["%s: %s" % [tr("Time left"), _clock(time_left)], "%s: %d" % [tr("Crashes"), crashes], "%s: ₹%d" % [tr("Earned"), reward()]]
 	else:
-		lines = ["Time ran out before %s." % mission["destination"]]
+		lines = [tr("Time ran out.")]
 	_show_dialog("Mission complete!" if won else "Mission failed", lines, [
-		Ui.button("Play again", start_mission.bind(mission)), Ui.button("Menu", show_menu, Color(0.25, 0.32, 0.45))])
+		Ui.button("Play again", start_mission.bind(mission)), Ui.button("Menu", show_menu, Ui.SLATE)])
 
 func toggle_pause() -> void:
 	if get_tree().paused:
@@ -224,48 +345,73 @@ func toggle_pause() -> void:
 		_clear_dialog()
 		_hud.visible = true
 		return
+	_map_screen.visible = false
 	bus.release_all()
 	_hud.visible = false
 	get_tree().paused = true
 	var again := start_free if mission.is_empty() else start_mission.bind(mission)
-	_show_dialog("Paused", [], [Ui.button("Resume", toggle_pause, Ui.GREEN), Ui.button("Restart", again),
-		Ui.button("Menu", show_menu, Color(0.25, 0.32, 0.45))])
+	_show_dialog("Paused", [], [Ui.button("Resume", toggle_pause, Ui.GREEN), Ui.button("Restart", again), Ui.button("Menu", show_menu, Ui.SLATE)])
+
+func toggle_map() -> void:
+	_map_screen.visible = not _map_screen.visible
+	_hud.visible = not _map_screen.visible
+	get_tree().paused = _map_screen.visible
+	if _map_screen.visible:
+		bus.release_all()
+		_big.centre = Vector2(bus.global_position.x, bus.global_position.z)
+		_big.scale_ = 0.42
 
 func _clock(s: float) -> String:
 	var t := maxi(0, ceili(s))
 	return "%d:%02d" % [t / 60, t % 60]
 
-# --- UI --------------------------------------------------------------------
+## Glowing outline of the bay to stop in.
+func _build_bay() -> void:
+	_bay = MeshInstance3D.new()
+	var q := PlaneMesh.new()
+	q.size = Vector2(3.3, 17)
+	var m := ShaderMaterial.new()
+	m.shader = Shader.new()
+	m.shader.code = "shader_type spatial; render_mode unshaded, blend_mix, depth_draw_never, cull_disabled; void fragment() { vec2 e = min(UV, 1.0 - UV) * vec2(3.3, 17.0); float b = step(min(e.x, e.y), 0.16); float s = step(0.5, fract(UV.y * 5.0 + TIME * 0.7)) * 0.16; ALBEDO = vec3(0.12, 0.95, 0.45); ALPHA = max(b * 0.95, s); }"
+	q.material = m
+	_bay.mesh = q
+	_bay.visible = false
+	_bay.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	add_child(_bay)
+
+# --- HUD -------------------------------------------------------------------
 
 func toast(text: String) -> void:
 	_toast.text = text
 	_toast_time = 3.5
 
 func _process(delta: float) -> void:
+	_fps.visible = options["fps"]
+	if options["fps"]:
+		_fps.text = "%d FPS" % Engine.get_frames_per_second()
+	if busy or not is_instance_valid(bus):
+		return
+	sky.follow(camera, camera.mode == FollowCamera.Mode.COCKPIT and not camera.showroom)
 	if not _hud.visible:
 		return
 	_toast_time -= delta
 	_toast.modulate.a = clampf(_toast_time * 2.0, 0.0, 1.0)
 	_speed.text = str(roundi(absf(bus.current_speed_kmh)))
-	_gear.text = "km/h   Gear %s" % bus.gear
+	_gear.text = "km/h   %s %s" % [tr("Gear"), bus.gear]
 	_timer.visible = stage != Stage.FREE
+	var dist := "" if route_m <= 0.0 else "   %.1f km" % (route_m / 1000.0) if route_m > 950.0 else "   %d m" % (roundi(route_m / 10.0) * 10)
 	if stage == Stage.FREE:
-		_title.text = "Free drive"
-		_task.text = "Explore the road, no time limit"
+		_title.text = tr("Free Drive")
+		_task.text = tr("Explore the whole map") if goal == "" else tr(goal) + dist
 		return
-	_title.text = mission["name"]
+	_title.text = tr(mission["name"])
 	_timer.text = _clock(time_left)
 	_timer.add_theme_color_override("font_color", Color(1, 0.4, 0.35) if time_left < 30.0 else Color.WHITE)
-	var here := world.offset_of(bus.global_position)
 	match stage:
-		Stage.TO_START:
-			_task.text = "Pick up at %s" % mission["start"]
-		Stage.BOARDING:
-			_task.text = "Boarding %d / %d" % [int(aboard), int(mission["passengers"])]
-		Stage.DRIVING:
-			_task.text = "%s   %d m" % [mission["destination"], int(fposmod(world.stops["end"] - here, world.length))]
-		Stage.ALIGHTING:
-			_task.text = "Passengers getting off: %d left" % ceili(aboard)
+		Stage.TO_START: _task.text = "%s: %s" % [tr("Pick up at"), tr(mission["start"])]
+		Stage.BOARDING: _task.text = "%s %d / %d" % [tr("Boarding"), int(aboard), int(mission["passengers"])]
+		Stage.DRIVING: _task.text = tr(mission["destination"]) + dist
+		Stage.ALIGHTING: _task.text = "%s: %d" % [tr("Getting off"), ceili(aboard)]
 
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
@@ -276,69 +422,112 @@ func _build_ui() -> void:
 	layer.add_child(_ui)
 	_fit_safe_area()
 	get_viewport().size_changed.connect(_fit_safe_area)
-
 	_hud = _full(Control.new())
 	_ui.add_child(_hud)
-	var dash := PanelContainer.new()
-	dash.add_theme_stylebox_override("panel", Ui.box(Color(0.05, 0.08, 0.13, 0.75), 14, 12))
-	dash.position = Vector2(20, 16)
-	dash.custom_minimum_size = Vector2(190, 0)
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", -6)
-	_speed = Ui.label("0", 52)
-	_gear = Ui.label("", 20, Ui.AMBER)
+
+	var dash := Ui.panel()
+	dash.position = Vector2(20, 14)
+	dash.custom_minimum_size = Vector2(176, 0)
+	var col := Ui.column(-14)
+	_speed = Ui.label("0", 60)
+	_gear = Ui.label("", 21, Ui.AMBER)
 	col.add_child(_speed)
 	col.add_child(_gear)
 	dash.add_child(col)
 	_hud.add_child(dash)
-
-	var info := PanelContainer.new()
-	info.add_theme_stylebox_override("panel", Ui.box(Color(0.05, 0.08, 0.13, 0.75), 14, 12))
-	info.position = Vector2(226, 16)
-	info.custom_minimum_size = Vector2(430, 0)
-	var row := HBoxContainer.new()
-	var texts := VBoxContainer.new()
+	var info := Ui.panel()
+	info.position = Vector2(210, 14)
+	info.custom_minimum_size = Vector2(400, 0)
+	var r := Ui.row(26)
+	var texts := Ui.column(-4)
 	texts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_title = Ui.label("", 18, Color(0.75, 0.82, 0.92))
-	_task = Ui.label("", 24)
+	_title = Ui.label("", 19, Color(0.72, 0.80, 0.90))
+	_task = Ui.label("", 26)
 	texts.add_child(_title)
 	texts.add_child(_task)
-	_timer = Ui.label("", 38)
-	row.add_theme_constant_override("separation", 24)
-	row.add_child(texts)
-	row.add_child(_timer)
-	info.add_child(row)
+	_timer = Ui.label("", 42)
+	r.add_child(texts)
+	r.add_child(_timer)
+	info.add_child(r)
 	_hud.add_child(info)
 
-	_map = Minimap.new()
-	_map.size = Vector2(190, 190)
-	_map.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_pin(_map, Vector2(1, 0), Vector2(-210, 16))
-
-	var small := Vector2(92, 62)
-	var y := 16.0
-	for item: Array in [["Pause", toggle_pause], ["View", func() -> void: camera.next_mode()], ["Reset", recover]]:
-		var b := Ui.button(item[0], item[1], Color(0.05, 0.08, 0.13, 0.75), 20)
-		b.custom_minimum_size = small
-		b.size = small
-		_pin(b, Vector2(1, 0), Vector2(-314, y))
-		y += 66.0
+	_mini = MapView.new()
+	_mini.size = Vector2(216, 186)
+	_mini.scale_ = 0.36
+	_pin(_mini, Vector2(1, 0), Vector2(-234, 14))
+	_mini.mouse_filter = Control.MOUSE_FILTER_STOP
+	_mini.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
+			toggle_map())
+	var y := 14.0
+	for item: Array in [["Pause", toggle_pause], ["View", func() -> void: camera.next_mode()], ["Reset", recover], ["Lights", func() -> void: bus.set_headlights(not bus.headlights)]]:
+		var b := Ui.button(item[0], item[1], Ui.GLASS, 19)
+		for st: String in ["normal", "hover", "pressed"]:
+			var sb: StyleBoxFlat = b.get_theme_stylebox(st)
+			sb.content_margin_left = 6
+			sb.content_margin_right = 6
+			sb.shadow_size = 0
+		b.custom_minimum_size = Vector2(92, 52)
+		b.size = Vector2(92, 52)
+		_pin(b, Vector2(1, 0), Vector2(-336, y))
+		y += 58.0
 	_hold("<", Vector2(0, 1), Vector2(24, -164), Vector2(140, 140), "steer_left")
 	_hold(">", Vector2(0, 1), Vector2(180, -164), Vector2(140, 140), "steer_right")
-	_hold("BRAKE", Vector2(1, 1), Vector2(-320, -144), Vector2(140, 120), "brake", Color(0.6, 0.12, 0.1, 0.7))
-	_hold("GO", Vector2(1, 1), Vector2(-164, -204), Vector2(140, 180), "accelerate", Color(0.1, 0.5, 0.25, 0.7), 34)
-	_hold("HORN", Vector2(1, 1), Vector2(-320, -234), Vector2(140, 74), "horn")
-
-	_toast = Ui.label("", 26, Ui.AMBER)
+	_hold("BRAKE", Vector2(1, 1), Vector2(-320, -144), Vector2(140, 120), "brake", Color(0.6, 0.10, 0.08, 0.6), 28)
+	_hold("GO", Vector2(1, 1), Vector2(-164, -204), Vector2(140, 180), "accelerate", Color(0.08, 0.5, 0.24, 0.6), 38)
+	_hold("HORN", Vector2(1, 1), Vector2(-320, -226), Vector2(140, 70), "horn")
+	_toast = Ui.label("", 30, Ui.AMBER)
 	_toast.add_theme_constant_override("outline_size", 10)
 	_toast.add_theme_color_override("font_outline_color", Ui.NAVY)
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	_toast.offset_top = 120
+	_toast.offset_top = 112
 	_hud.add_child(_toast)
 
+	_build_map_screen()
 	_menu = _full(Control.new())
 	_ui.add_child(_menu)
+	_fps = Ui.label("", 20, Ui.GREEN)
+	_fps.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	_fps.offset_top = -30
+	_ui.add_child(_fps)
+	_cover = ColorRect.new()
+	_cover.color = Ui.NAVY
+	_cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var l := Ui.label("Loading", 40, Ui.AMBER)
+	l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_cover.add_child(l)
+	layer.add_child(_cover)
+
+func _build_map_screen() -> void:
+	_map_screen = _full(Control.new())
+	_map_screen.visible = false
+	_ui.add_child(_map_screen)
+	_big = MapView.new()
+	_big.full = true
+	_big.round_corners = false
+	_big.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_big.picked.connect(func(n: String) -> void:
+		if stage == Stage.FREE:
+			set_goal(n))
+	_map_screen.add_child(_big)
+	var bar := Ui.panel(Color(0.13, 0.13, 0.15, 0.95), 8, 0)
+	bar.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	var r := Ui.row()
+	r.add_child(Ui.button("Back", toggle_map, Ui.SLATE, 24))
+	var t := Ui.label("Map", 30, Ui.AMBER)
+	t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	r.add_child(t)
+	r.add_child(Ui.grow())
+	var hint := Ui.label("Tap a stop to set a route", 22, Color(0.8, 0.85, 0.9))
+	hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	r.add_child(hint)
+	r.add_child(Ui.button("+", func() -> void: _big.zoom(1.4), Ui.SLATE, 34))
+	r.add_child(Ui.button("-", func() -> void: _big.zoom(0.7), Ui.SLATE, 34))
+	bar.add_child(r)
+	_map_screen.add_child(bar)
 
 func _fit_safe_area() -> void:
 	var view := get_viewport().get_visible_rect().size
@@ -370,8 +559,7 @@ func _pin(c: Control, anchor: Vector2, at: Vector2) -> void:
 	c.offset_right = at.x + s.x
 	c.offset_bottom = at.y + s.y
 
-func _hold(caption: String, anchor: Vector2, at: Vector2, s: Vector2, action: String,
-		tint := Color(0.05, 0.08, 0.13, 0.6), px := 24) -> void:
+func _hold(caption: String, anchor: Vector2, at: Vector2, s: Vector2, action: String, tint := Color(0.05, 0.08, 0.13, 0.5), px := 24) -> void:
 	var b := HoldButton.new(caption, s, tint, px)
 	b.name = action
 	_pin(b, anchor, at)
@@ -388,111 +576,180 @@ func _show_dialog(title: String, lines: Array, buttons: Array) -> void:
 	_clear_dialog()
 	_dialog = _full(CenterContainer.new())
 	_ui.add_child(_dialog)
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", Ui.box(Color(0.07, 0.1, 0.16, 0.94), 22, 34))
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 14)
-	col.add_child(Ui.label(title, 40, Ui.AMBER))
+	var panel := Ui.panel(Color(0.05, 0.07, 0.11, 0.94), 34, 12)
+	var col := Ui.column(14)
+	col.add_child(Ui.label(title, 46, Ui.AMBER))
 	for l: String in lines:
-		col.add_child(Ui.label(l, 24))
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 14)
+		col.add_child(Ui.label(l, 27))
+	var r := Ui.row()
 	for b: Button in buttons:
-		row.add_child(b)
-	col.add_child(row)
+		r.add_child(b)
+	col.add_child(r)
 	panel.add_child(col)
 	_dialog.add_child(panel)
 
-func show_menu() -> void:
-	get_tree().paused = false
-	_clear_dialog()
-	stage = Stage.MENU
-	_hud.visible = false
-	_load_level("India", false, 6)
-	bus.set_physics_process(false)
-	bus.release_all()
-	bus._engine.stop()
-	camera.target = null
-	camera.fov = 55.0
-	camera.orbit_centre = bus.global_position
-	_menu.visible = true
-	_fill_menu()
+# --- Menu ------------------------------------------------------------------
 
-func _fill_menu() -> void:
+func show_menu() -> void:
+	mission = {}
+	var h := world.nearest(Vector2(1400, 70), 3)
+	await _begin(Stage.MENU, world.lane_xform(h["edge"], h["s"], 1), 14, "sunset", false)
+	set_goal("")
+	bus.set_board("Puri Express")
+	bus.set_headlights(true)
+	bus.set_riders(14)
+	bus.set_physics_process(false)
+	_page("home")
+
+func _page(n: String) -> void:
+	_menu.set_meta("page", n)
+	camera.look = Vector2.ZERO
 	for c in _menu.get_children():
+		_menu.remove_child(c)
 		c.queue_free()
-	var margin := MarginContainer.new()
+	var shade := TextureRect.new()
+	var g := GradientTexture2D.new()
+	g.gradient = Gradient.new()
+	g.gradient.set_color(0, Color(0, 0, 0, 0.55))
+	g.gradient.set_color(1, Color(0, 0, 0, 0.7))
+	g.gradient.add_point(0.25, Color(0, 0, 0, 0.0))
+	g.gradient.add_point(0.65, Color(0, 0, 0, 0.0))
+	g.fill_to = Vector2(0, 1)
+	shade.texture = g
+	_menu.add_child(_full(shade))
+	var frame := MarginContainer.new()
 	for m: String in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + m, 32)
-	_menu.add_child(_full(margin))
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 16)
-	margin.add_child(col)
-	var top := HBoxContainer.new()
-	var title := Ui.label("Ultimate Bus Simulator", 46)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.add_theme_constant_override("outline_size", 12)
-	title.add_theme_color_override("font_outline_color", Ui.NAVY)
+		frame.add_theme_constant_override("margin_" + m, 26)
+	_menu.add_child(_full(frame))
+	var col := Ui.column(14)
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	frame.add_child(col)
+	var top := Ui.row()
+	if n != "home":
+		top.add_child(Ui.button("Back", _page.bind("home"), Ui.SLATE, 26, -0.25))
+	var title := Ui.label({"home": "ULTIMATE BUS SIMULATOR", "play": "Choose a mission", "garage": "Garage", "settings": "Settings"}[n], 48)
+	title.add_theme_constant_override("outline_size", 10)
+	title.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
 	top.add_child(title)
-	var purse := PanelContainer.new()
-	purse.add_theme_stylebox_override("panel", Ui.box(Ui.NAVY, 12, 12))
-	purse.add_child(Ui.label("₹%d" % coins, 30, Ui.AMBER))
+	top.add_child(Ui.grow())
+	var purse := Ui.panel(Color(0.04, 0.05, 0.08, 0.85), 12, 6)
+	purse.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	purse.add_child(Ui.label("₹ %d" % coins, 32, Ui.AMBER))
 	top.add_child(purse)
 	col.add_child(top)
-	var gap := Control.new()
-	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(gap)
+	match n:
+		"home":
+			col.add_child(Ui.grow())
+			var r := Ui.row(20)
+			r.add_child(_big_button("Settings", _page.bind("settings"), Ui.BLUE))
+			r.add_child(_big_button("Garage", _page.bind("garage"), Ui.BLUE))
+			r.add_child(_big_button("हिन्दी" if options["language"] == "en" else "English", _toggle_language, Ui.VIOLET))
+			r.add_child(Ui.grow())
+			var play := _big_button("Play", _page.bind("play"), Ui.AMBER)
+			play.custom_minimum_size = Vector2(300, 92)
+			play.add_theme_font_size_override("font_size", 48)
+			r.add_child(play)
+			col.add_child(r)
+		"play": _page_play(col)
+		"garage": _page_garage(col)
+		"settings": _page_settings(col)
 
-	var garage := HBoxContainer.new()
-	garage.add_theme_constant_override("separation", 14)
-	for b: Dictionary in buses:
-		var id: String = b["id"]
-		var text: String = b["name"]
-		var color := Color(0.16, 0.21, 0.31, 0.95)
-		if id == selected:
-			text += "  (selected)"
-			color = Ui.GREEN
-		elif not owned.has(id):
-			text += "  Buy ₹%d" % int(b["price"])
-		var btn := Ui.button(text, choose_bus.bind(id), color, 22)
-		btn.disabled = not owned.has(id) and coins < int(b["price"])
-		garage.add_child(btn)
-	col.add_child(garage)
+func _big_button(t: String, cb: Callable, color: Color) -> Button:
+	var b := Ui.button(t, cb, color, 32)
+	b.custom_minimum_size = Vector2(210, 76)
+	b.size_flags_vertical = Control.SIZE_SHRINK_END
+	return b
 
+func _toggle_language() -> void:
+	options["language"] = "hi" if options["language"] == "en" else "en"
+	TranslationServer.set_locale(options["language"])
+	_save()
+	_page("home")
+
+func _page_play(col: VBoxContainer) -> void:
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size.y = 262
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	col.add_child(scroll)
-	var cards := HBoxContainer.new()
-	cards.add_theme_constant_override("separation", 16)
+	var cards := Ui.row(18)
+	cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.add_child(cards)
+	var free := _card("Free Drive", tr("Explore the whole map"), tr("No timer, no fines"), "", "Drive", start_free, true)
+	var look := Ui.button("%s: %s" % [tr("Weather"), tr(LOOKS[int(options["look"])][0])], func() -> void: pass, Ui.SLATE, 22)
+	look.pressed.connect(func() -> void:
+		options["look"] = (int(options["look"]) + 1) % LOOKS.size()
+		look.text = "%s: %s" % [tr("Weather"), tr(LOOKS[int(options["look"])][0])]
+		_save())
+	free.get_child(0).add_child(look)
+	free.get_child(0).move_child(look, free.get_child(0).get_child_count() - 2)
 	for m: Dictionary in missions:
-		cards.add_child(_card(m["name"], "%s to %s" % [m["start"], m["destination"]],
-			"%s   %s   %d passengers" % [m["difficulty"], m["weather"], int(m["passengers"])],
-			"Reward ₹%d   Time %s" % [int(m["reward"]), _clock(float(m["time_limit_minutes"]) * SECONDS_PER_MINUTE)],
-			"Start" if can_drive(m) else "Needs %s" % m["required_bus"], start_mission.bind(m), can_drive(m)))
-	cards.add_child(_card("Free Drive", "City loop with traffic", "No timer, no fines", "Practice freely", "Drive", start_free, true))
+		var when: String = {"day": "Day", "sunset": "Sunset", "night": "Night"}.get(m.get("time", "day"), "Day")
+		cards.add_child(_card(m["name"], "%s  >  %s" % [tr(m["start"]), tr(m["destination"])],
+			"%s   %s   %s\n%d %s" % [tr(m["difficulty"]), tr(m["weather"]), tr(when), int(m["passengers"]), tr("passengers")],
+			"%s ₹%d   %s %s" % [tr("Reward"), int(m["reward"]), tr("Time"), _clock(float(m["time_limit_minutes"]) * SECONDS_PER_MINUTE)],
+			"Start" if can_drive(m) else "%s: %s" % [tr("Needs"), tr(m["required_bus"])], start_mission.bind(m), can_drive(m)))
+	cards.add_child(free)
 
-func _card(title: String, a: String, b: String, c: String, action: String, cb: Callable, enabled: bool) -> Control:
-	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", Ui.box(Color(0.07, 0.1, 0.16, 0.92), 18, 20))
-	p.custom_minimum_size = Vector2(390, 0)
+func _card(title: String, a: String, b: String, c: String, action: String, cb: Callable, enabled: bool) -> PanelContainer:
+	var p := Ui.panel(Color(0.04, 0.06, 0.1, 0.86), 20, 10)
+	p.custom_minimum_size = Vector2(350, 0)
+	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	p.mouse_filter = Control.MOUSE_FILTER_PASS
-	var col := VBoxContainer.new()
+	var col := Ui.column(10)
 	col.mouse_filter = Control.MOUSE_FILTER_PASS
-	col.add_child(Ui.label(title, 26, Ui.AMBER))
-	var route := Ui.label(a, 18)
-	route.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	route.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	col.add_child(route)
-	col.add_child(Ui.label(b, 18, Color(0.75, 0.82, 0.92)))
-	col.add_child(Ui.label(c, 18, Color(0.75, 0.82, 0.92)))
-	var btn := Ui.button(action, cb, Ui.AMBER, 22)
+	for item: Array in [[title, 30, Ui.AMBER], [a, 22, Color.WHITE], [b, 20, Color(0.72, 0.80, 0.90)], [c, 22, Ui.GREEN]]:
+		if item[0] == "":
+			continue
+		var l := Ui.label(item[0], item[1], item[2])
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.custom_minimum_size.x = 310
+		col.add_child(l)
+	var btn := Ui.button(action, cb, Ui.AMBER, 24)
 	btn.disabled = not enabled
+	btn.mouse_filter = Control.MOUSE_FILTER_PASS
 	col.add_child(btn)
 	p.add_child(col)
 	return p
+
+func _page_garage(col: VBoxContainer) -> void:
+	var mid := Ui.row()
+	mid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	mid.add_child(Ui.grow())
+	var p := Ui.panel(Color(0.04, 0.06, 0.1, 0.8), 18, 10)
+	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var tools := Ui.column(4)
+	tools.custom_minimum_size.x = 330
+	var spec := bus_spec(selected)
+	tools.add_child(Ui.label("%s: %d km/h" % [tr("Top speed"), int(spec["max_speed_kmh"])], 24, Ui.GREEN))
+	var c := Color(spec["color"])
+	var sliders: Array[HSlider] = []
+	for item: Array in [["Colour", c.h], ["Shade", c.s], ["Brightness", c.v], ["Metallic", spec.get("metallic", 0.6)]]:
+		tools.add_child(Ui.label(item[0], 22))
+		var s := HSlider.new()
+		s.max_value = 1.0
+		s.step = 0.01
+		s.value = item[1]
+		s.custom_minimum_size.y = 40
+		tools.add_child(s)
+		sliders.append(s)
+	for s in sliders:
+		s.value_changed.connect(func(_v: float) -> void:
+			var n := Color.from_hsv(minf(sliders[0].value, 0.999), sliders[1].value, sliders[2].value)
+			paints[selected] = {"color": n.to_html(false), "metallic": sliders[3].value}
+			bus.paint(n, Color(spec["accent"]), sliders[3].value))
+		s.drag_ended.connect(func(_c: bool) -> void: _save())
+	p.add_child(tools)
+	mid.add_child(p)
+	col.add_child(mid)
+	var r := Ui.row(18)
+	for b: Dictionary in buses:
+		var id: String = b["id"]
+		var tag := tr("Selected") if id == selected else tr("Select") if owned.has(id) else "%s ₹%d" % [tr("Buy"), int(b["price"])]
+		var btn := _big_button("%s   %s" % [tr(b["name"]), tag], choose_bus.bind(id), Ui.GREEN if id == selected else Ui.BLUE)
+		btn.add_theme_font_size_override("font_size", 26)
+		btn.disabled = not owned.has(id) and coins < int(b["price"])
+		r.add_child(btn)
+	col.add_child(r)
 
 func choose_bus(id: String) -> void:
 	if not owned.has(id):
@@ -503,4 +760,43 @@ func choose_bus(id: String) -> void:
 		owned.append(id)
 	selected = id
 	_save()
-	show_menu()
+	var s := bus_spec(id)
+	bus.paint(Color(s["color"]), Color(s["accent"]), s["metallic"])
+	if stage == Stage.MENU:
+		_page("garage")
+
+func _page_settings(col: VBoxContainer) -> void:
+	var centre := CenterContainer.new()
+	centre.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	centre.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var p := Ui.panel(Color(0.04, 0.06, 0.1, 0.88), 26, 10)
+	var list := Ui.column(18)
+	var g := Ui.row(10)
+	g.add_child(_wide("Graphics"))
+	for i in LEVELS.size():
+		var b := Ui.button(LEVELS[i], func() -> void:
+			options["quality"] = i
+			sky.set_quality(i, world)
+			bus.set_probe(SkyRig.QUALITY[i]["probe"])
+			_save()
+			_page("settings"), Ui.AMBER if int(options["quality"]) == i else Ui.SLATE, 22)
+		b.custom_minimum_size.x = 130
+		g.add_child(b)
+	list.add_child(g)
+	for item: Array in [["Sound", "sound"], ["Show FPS", "fps"]]:
+		var r := Ui.row(10)
+		r.add_child(_wide(item[0]))
+		r.add_child(Ui.button("On" if options[item[1]] else "Off", func() -> void:
+			options[item[1]] = not options[item[1]]
+			AudioServer.set_bus_mute(0, not options["sound"])
+			_save()
+			_page("settings"), Ui.GREEN if options[item[1]] else Ui.SLATE, 22))
+		list.add_child(r)
+	p.add_child(list)
+	centre.add_child(p)
+	col.add_child(centre)
+
+func _wide(t: String) -> Label:
+	var l := Ui.label(t, 28)
+	l.custom_minimum_size.x = 190
+	return l

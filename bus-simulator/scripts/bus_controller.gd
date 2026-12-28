@@ -1,41 +1,77 @@
 class_name BusController
 extends CharacterBody3D
-## Player bus. The nose points along -Z. Speeds are km/h, accelerations m/s².
+## Player coach. The nose points along -Z. Collisions move the root in the horizontal plane;
+## height, pitch and roll come from the ground under each axle through a spring model.
 
 signal crashed(impact: float)
 
-const WHEELBASE := 5.0
-const MAX_STEER := deg_to_rad(34.0)
-const GEAR_TOP := [14.0, 28.0, 42.0, 58.0, 76.0, 999.0]
+const WHEELBASE := 6.4
+const AXLES := [-3.4, 2.95, 4.2]
+const MAX_STEER := deg_to_rad(40.0)
+const GEAR_TOP := [14.0, 28.0, 42.0, 58.0, 78.0, 999.0]
+const EYE := Vector3(0.62, 2.16, -4.33)
 
 @export var max_speed_kmh: float = 80.0
 @export var acceleration: float = 2.6
-@export var braking: float = 7.5
+@export var braking: float = 7.0
 @export var reverse_speed_kmh: float = 18.0
 
+var world: BusWorld
 var current_speed_kmh := 0.0
 var steer_angle := 0.0
 var gear := "N"
 var rpm := 0.0
-var shell: Node3D
-var interior: Node3D
+var headlights := false
+var inside := false
+var nav: SubViewport
 var _touch := {"accelerate": false, "brake": false, "steer_left": false, "steer_right": false}
-var _wheels: Array[Node3D] = []
-var _front: Array[Node3D] = []
-var _hand_wheel: Node3D
-var _brake_mat: StandardMaterial3D
+var _body: Node3D
+var _cockpit: Node3D
+var _steering: Node3D
+var _needles: Array[Node3D] = []
+var _wheels: Array = []   # [pivot, spinner, x, z, steers]
+var _paint: Array[ShaderMaterial] = []
+var _spots: Array[Light3D] = []
+var _cabin_light: OmniLight3D
+var _dash_light: OmniLight3D
+var _beam: MeshInstance3D
+var _riders: MultiMeshInstance3D
+var _board: Label3D
+var _probe: ReflectionProbe
 var _engine: AudioStreamPlayer
 var _horn: AudioStreamPlayer
+var _tyres: AudioStreamPlayer
 var _hit_cooldown := 0.0
+var _brake_glow := 0.0
+var _spring := Vector3.ZERO      # heave, pitch, roll
+var _spring_v := Vector3.ZERO
+var _last_v := 0.0
+var _smooth_y := 0.0
 
-func setup(spec: Dictionary, driver_side: float) -> void:
+func setup(p_world: BusWorld, spec: Dictionary) -> void:
+	world = p_world
+	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
 	max_speed_kmh = spec["max_speed_kmh"]
 	acceleration = spec["acceleration"]
-	floor_snap_length = 0.3
-	_build_body(Color(spec["color"]), Color(spec["accent"]), driver_side)
-	_engine = _player(_engine_wave(), -14.0)
-	_horn = _player(_horn_wave(), -8.0)
+	_build()
+	paint(Color(spec["color"]), Color(spec["accent"]), spec.get("metallic", 0.6))
+	_engine = _player(Tones.engine(), -14.0)
+	_horn = _player(Tones.horn(), -8.0)
+	_tyres = _player(Tones.noise(), -60.0)
+
+func start_engine() -> void:
 	_engine.play()
+	_tyres.play()
+
+func stop_engine() -> void:
+	_engine.stop()
+	_tyres.stop()
+
+func paint(color: Color, accent: Color, metallic: float) -> void:
+	for m in _paint:
+		m.set_shader_parameter("paint", color)
+		m.set_shader_parameter("accent", accent)
+		m.set_shader_parameter("flake", metallic)
 
 func set_touch_action(action: String, pressed: bool) -> void:
 	if action == "horn":
@@ -56,7 +92,45 @@ func place(xform: Transform3D) -> void:
 	velocity = Vector3.ZERO
 	current_speed_kmh = 0.0
 	steer_angle = 0.0
+	_last_v = 0.0
+	_spring = Vector3.ZERO
+	_spring_v = Vector3.ZERO
+	_smooth_y = world.surface(xform.origin.x, xform.origin.z)
+	global_position.y = _smooth_y
+	_suspend(0.016, 0.0, 0.0)
 	reset_physics_interpolation()
+
+func set_headlights(on: bool) -> void:
+	headlights = on
+	for s in _spots:
+		s.visible = on
+	_cabin_light.visible = on
+	_beam.visible = on
+	for m in _paint:
+		m.set_shader_parameter("head", 1.0 if on else 0.0)
+		m.set_shader_parameter("cabin", 1.0 if on else 0.0)
+
+func set_inside(on: bool) -> void:
+	inside = on
+	_cockpit.visible = on
+	_dash_light.visible = on
+	if nav:
+		nav.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
+
+func set_probe(on: bool) -> void:
+	_probe.visible = on
+	# Inside its box the probe also decides the ambient light; keep it equal to the world's.
+	var env := get_world_3d().environment
+	if env:
+		_probe.ambient_mode = ReflectionProbe.AMBIENT_COLOR
+		_probe.ambient_color = env.ambient_light_color
+		_probe.ambient_color_energy = env.ambient_light_energy * 0.6
+
+func set_riders(n: int) -> void:
+	_riders.multimesh.visible_instance_count = clampi(n, 0, _riders.multimesh.instance_count)
+
+func set_board(text: String) -> void:
+	_board.text = text.to_upper()
 
 func _held(action: String, key_a: Key, key_b: Key) -> bool:
 	return _touch[action] or Input.is_key_pressed(key_a) or Input.is_key_pressed(key_b)
@@ -66,14 +140,13 @@ func _physics_process(delta: float) -> void:
 	var brake := _held("brake", KEY_S, KEY_DOWN)
 	var steer := float(_held("steer_right", KEY_D, KEY_RIGHT)) - float(_held("steer_left", KEY_A, KEY_LEFT))
 	var k := delta * 3.6
-
 	if brake and current_speed_kmh > 0.0:
 		current_speed_kmh = move_toward(current_speed_kmh, 0.0, braking * k)
 	elif gas and current_speed_kmh < 0.0:
 		current_speed_kmh = move_toward(current_speed_kmh, 0.0, braking * k)
 	elif gas:
 		# Pull fades towards top speed, so the bus feels heavy.
-		var pull := lerpf(1.0, 0.25, current_speed_kmh / max_speed_kmh)
+		var pull := lerpf(1.0, 0.25, clampf(current_speed_kmh / max_speed_kmh, 0.0, 1.0))
 		current_speed_kmh = move_toward(current_speed_kmh, max_speed_kmh, acceleration * pull * k)
 	elif brake:
 		current_speed_kmh = move_toward(current_speed_kmh, -reverse_speed_kmh, acceleration * 0.6 * k)
@@ -81,38 +154,69 @@ func _physics_process(delta: float) -> void:
 		current_speed_kmh = move_toward(current_speed_kmh, 0.0, 0.8 * k)
 
 	var v := current_speed_kmh / 3.6
-	# Limit steering with speed so sideways grip stays near 4.5 m/s².
-	var limit := minf(MAX_STEER, atan(WHEELBASE * 4.5 / maxf(v * v, 0.01)))
-	steer_angle = move_toward(steer_angle, steer * limit, delta * (0.9 if steer != 0.0 else 1.4))
+	# Limit steering with speed so sideways grip stays near 4 m/s².
+	var limit := minf(MAX_STEER, atan(WHEELBASE * 4.0 / maxf(v * v, 0.01)))
+	steer_angle = move_toward(steer_angle, steer * limit, delta * (0.9 if steer != 0.0 else 1.5))
 	steer_angle = clampf(steer_angle, -limit, limit)
-	rotate_y(-v / WHEELBASE * tan(steer_angle) * delta)
+	var yaw := v / WHEELBASE * tan(steer_angle)
+	# Turn about the rear axle, as a real bus does.
+	var rear := global_transform * Vector3(0, 0, AXLES[1])
+	rotate_y(-yaw * delta)
+	global_position += (rear - global_transform * Vector3(0, 0, AXLES[1])) * Vector3(1, 0, 1)
 
 	var fwd := -global_transform.basis.z
-	var fall := velocity.y - 20.0 * delta if not is_on_floor() else -0.2
-	velocity = fwd * v + Vector3.UP * fall
+	# Open ground drags, and steep slopes stop the bus.
+	var ahead := world.surface(global_position.x + fwd.x * signf(v) * 7.0, global_position.z + fwd.z * signf(v) * 7.0)
+	var climb := (ahead - _smooth_y) / 7.0
+	if climb > 0.35:
+		current_speed_kmh = move_toward(current_speed_kmh, 0.0, 14.0 * k)
+	velocity = fwd * v
 	var wanted := velocity
 	move_and_slide()
 	_hit_cooldown = maxf(0.0, _hit_cooldown - delta)
 	for i in get_slide_collision_count():
 		var n := get_slide_collision(i).get_normal()
-		if absf(n.y) > 0.5:
-			continue
 		var impact := -wanted.dot(n)
-		if impact <= 0.0:
+		if absf(n.y) > 0.5 or impact <= 0.0:
 			continue
 		current_speed_kmh = move_toward(current_speed_kmh, 0.0, impact * 3.6)
+		_spring_v.y += impact * 0.02
 		if impact > 2.0 and _hit_cooldown <= 0.0:
 			_hit_cooldown = 1.5
 			crashed.emit(impact)
+	_suspend(delta, (v - _last_v) / delta, v * yaw)
+	_last_v = v
 	_update_visuals(delta, v, gas, brake)
 
+func _suspend(delta: float, accel: float, lateral: float) -> void:
+	var o := global_position
+	var right := global_basis.x
+	var back := global_basis.z
+	var f := world.surface(o.x + back.x * AXLES[0], o.z + back.z * AXLES[0])
+	var r := world.surface(o.x + back.x * 3.5, o.z + back.z * 3.5)
+	var a := world.surface(o.x - right.x * 1.1, o.z - right.z * 1.1)
+	var b := world.surface(o.x + right.x * 1.1, o.z + right.z * 1.1)
+	_smooth_y = lerpf(_smooth_y, (f + r) * 0.5, 1.0 - exp(-14.0 * delta))
+	global_position.y = _smooth_y
+	var bump := (sin(o.x * 1.7) + sin(o.z * 2.3)) * 0.0015 * minf(absf(_last_v), 15.0)
+	var want := Vector3(bump * 0.4, atan((f - r) / 6.9) + clampf(accel, -8.0, 4.0) * 0.0042, atan((b - a) / 2.2) + clampf(lateral, -4.0, 4.0) * 0.010)
+	_spring_v += ((want - _spring) * 90.0 - _spring_v * 9.5) * delta
+	_spring += _spring_v * delta
+	_body.position.y = _spring.x
+	_body.rotation = Vector3(_spring.y, 0, _spring.z)
+	for w: Array in _wheels:
+		var p: Vector3 = o + right * w[2] + back * w[3]
+		w[0].position.y = lerpf(w[0].position.y, world.surface(p.x, p.z) - _smooth_y + 0.5, 1.0 - exp(-30.0 * delta))
+
 func _update_visuals(delta: float, v: float, gas: bool, brake: bool) -> void:
-	for w in _wheels:
-		w.rotate_object_local(Vector3.RIGHT, -v * delta / 0.52)
-	for f in _front:
-		f.rotation.y = -steer_angle
-	_hand_wheel.rotation.z = -steer_angle * 5.0
-	_brake_mat.emission_energy_multiplier = 2.5 if brake and v >= -0.1 else 0.15
+	for w: Array in _wheels:
+		w[1].rotate_object_local(Vector3.RIGHT, -v * delta / 0.5)
+		if w[4]:
+			w[0].rotation.y = -steer_angle
+	_steering.rotation = Vector3(-0.72, 0, 0)
+	_steering.rotate_object_local(Vector3.BACK, -steer_angle * 7.0)
+	_brake_glow = move_toward(_brake_glow, 1.0 if brake and v >= -0.1 else 0.0, delta * 8.0)
+	_paint[0].set_shader_parameter("brake", _brake_glow)
 	var speed := absf(current_speed_kmh)
 	if current_speed_kmh < -0.5:
 		gear = "R"
@@ -123,123 +227,186 @@ func _update_visuals(delta: float, v: float, gas: bool, brake: bool) -> void:
 	else:
 		var low := 0.0
 		for i in GEAR_TOP.size():
-			var top: float = GEAR_TOP[i] if i < 5 else maxf(max_speed_kmh, 77.0)
+			var top: float = GEAR_TOP[i] if i < 5 else maxf(max_speed_kmh, 79.0)
 			if speed <= top or i == 5:
 				gear = str(i + 1)
 				rpm = 0.3 + 0.7 * clampf((speed - low) / (top - low), 0.0, 1.0)
 				break
 			low = top - 6.0
-	_engine.pitch_scale = lerpf(_engine.pitch_scale, 0.75 + rpm * 1.3, minf(1.0, delta * 6.0))
-	_engine.volume_db = lerpf(_engine.volume_db, -10.0 if gas else -16.0, minf(1.0, delta * 5.0))
+	var ease := minf(1.0, delta * 6.0)
+	_needles[0].rotation.z = lerpf(_needles[0].rotation.z, deg_to_rad(135.0 - 270.0 * clampf(speed / 120.0, 0.0, 1.0)), ease)
+	_needles[1].rotation.z = lerpf(_needles[1].rotation.z, deg_to_rad(135.0 - 270.0 * (0.2 + rpm * 0.55)), ease)
+	_engine.pitch_scale = lerpf(_engine.pitch_scale, 0.7 + rpm * 1.15, ease)
+	_engine.volume_db = lerpf(_engine.volume_db, (-9.0 if gas else -15.0) - (4.0 if inside else 0.0), ease)
+	_tyres.volume_db = lerpf(-50.0, -24.0, clampf(speed / 70.0, 0.0, 1.0))
+	if _probe.visible and Engine.get_physics_frames() % 30 == 0:
+		_probe.position.y = 4.8 + 0.01 * (Engine.get_physics_frames() / 30 % 2)  # A nudge re-captures it.
 
-func _build_body(paint: Color, accent: Color, driver_side: float) -> void:
+func _mesh(m: Mesh, parent: Node3D) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = m
+	parent.add_child(mi)
+	return mi
+
+func _model(n: String) -> Node3D:
+	var s: Node3D = (load("res://assets/models/%s.glb" % n) as PackedScene).instantiate()
+	for mi: MeshInstance3D in s.find_children("*", "MeshInstance3D", true, false):
+		if mi.name != "shell":
+			Mats.dress(mi.mesh)
+	return s
+
+func _build() -> void:
 	var col := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
-	shape.size = Vector3(2.5, 2.8, 9.0)
+	shape.size = Vector3(2.55, 2.4, 12.0)
 	col.shape = shape
-	col.position.y = 1.75
+	col.position.y = 1.9
 	add_child(col)
-	# The box starts above the ground; this skid carries the bus.
-	var skid := CollisionShape3D.new()
-	var skid_shape := BoxShape3D.new()
-	skid_shape.size = Vector3(2.2, 0.5, 8.0)
-	skid.shape = skid_shape
-	skid.position.y = 0.25
-	add_child(skid)
-
-	var dark := Color(0.1, 0.11, 0.13)
-	var chrome := Color(0.75, 0.77, 0.8)
-	shell = Node3D.new()
-	add_child(shell)
-	var kit := MeshKit.new()
-	kit.box(Vector3(0, 1.0, 0), Vector3(2.5, 1.1, 9.0), paint)
-	kit.box(Vector3(0, 1.62, 0), Vector3(2.52, 0.16, 9.02), accent)
-	kit.box(Vector3(0, 2.95, 0), Vector3(2.5, 0.45, 9.0), paint)
-	kit.box(Vector3(0, 3.24, 0.3), Vector3(2.2, 0.16, 8.0), Color(0.9, 0.91, 0.92))
-	kit.box(Vector3(0, 3.42, 1.6), Vector3(1.5, 0.25, 2.2), Color(0.82, 0.83, 0.85))
-	kit.box(Vector3(0, 0.5, 0), Vector3(2.4, 0.2, 8.8), dark)
-	for z: float in [-4.45, 4.45]:
-		kit.box(Vector3(0, 0.6, z), Vector3(2.54, 0.32, 0.22), dark)
-	for x: float in [-1.2, 1.2]:
-		for z: float in [-4.35, -2.6, -1.0, 0.6, 2.2, 3.8, 4.4]:
-			kit.box(Vector3(x, 2.2, z), Vector3(0.1, 1.1, 0.14), paint.darkened(0.25))
-		for z: float in [-2.9, 2.6]:
-			kit.box(Vector3(x * 1.035, 0.72, z), Vector3(0.04, 0.85, 1.35), dark)
-		kit.box(Vector3(x * 1.2, 2.45, -4.6), Vector3(0.18, 0.5, 0.12), dark)
-		kit.box(Vector3(x * 1.1, 2.75, -4.55), Vector3(0.3, 0.06, 0.06), dark)
-	kit.box(Vector3(0, 1.05, -4.52), Vector3(1.0, 0.3, 0.04), chrome)
-	# Passenger door on the kerb side.
-	kit.box(Vector3(-driver_side * 1.27, 1.45, -3.75), Vector3(0.04, 1.85, 0.95), accent.darkened(0.15))
-	shell.add_child(kit.instance(0.4, 0.15))
-	var glass := MeshKit.new()
-	glass.box(Vector3(0, 2.2, 0), Vector3(2.4, 1.1, 8.86), Color(0.09, 0.17, 0.22))
-	glass.box(Vector3(0, 2.2, -4.46), Vector3(2.2, 1.0, 0.05), Color(0.16, 0.28, 0.35))
-	glass.box(Vector3(-driver_side * 1.3, 1.55, -3.75), Vector3(0.03, 1.4, 0.7), Color(0.12, 0.2, 0.25))
-	shell.add_child(glass.instance(0.12, 0.4))
-	var board := Label3D.new()
-	board.text = "BUS EXPRESS"
-	board.font_size = 48
-	board.pixel_size = 0.006
-	board.modulate = Color(1, 0.8, 0.3)
-	board.position = Vector3(0, 2.95, -4.53)
-	board.rotation.y = PI
-	shell.add_child(board)
-	_lamps(Vector3(0.92, 0.98, -4.53), Color(1, 0.96, 0.8), 1.2)
-	_brake_mat = _lamps(Vector3(1.0, 1.1, 4.53), Color(0.9, 0.05, 0.03), 0.15)
-
-	for x: float in [-1.1, 1.1]:
-		for z: float in [-2.9, 2.6]:
+	_body = Node3D.new()
+	add_child(_body)
+	var hull := _model("bus_body")
+	_body.add_child(hull)
+	var shell: MeshInstance3D = hull.find_child("shell", true, false)
+	for code: String in [Mats.BUS_PAINT, Mats.BUS_INNER, Mats.BUS_GLASS]:
+		_paint.append(Mats.shader(code, {"mask": Mats.tex("bus_mask"), "lamp": Mats.tex("bus_lamp"), "nrm": Mats.tex("bus_n")}))
+	shell.material_override = _paint[0]
+	for i in [1, 2]:
+		var extra := _mesh(shell.mesh, _body)
+		extra.material_override = _paint[i]
+		extra.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var cabin := _model("bus_cabin")
+	_body.add_child(cabin)
+	_cockpit = Node3D.new()
+	_body.add_child(_cockpit)
+	var pit := _model("bus_cockpit")
+	_cockpit.add_child(pit)
+	_steering = pit.find_child("steering", true, false)
+	_steering.position = Vector3(0.62, 1.43, -4.97)
+	var needle: Node3D = pit.find_child("needle", true, false)
+	needle.get_parent().remove_child(needle)
+	var face := Node3D.new()
+	face.position = Vector3(0.62, 1.525, -5.262)
+	face.rotation.x = -0.42
+	_cockpit.add_child(face)
+	for x: float in [-0.132, 0.132]:
+		var n: Node3D = needle.duplicate()
+		n.position = Vector3(x, -0.003, 0.004)
+		n.scale = Vector3.ONE * 0.95
+		n.rotation.z = deg_to_rad(135.0)
+		face.add_child(n)
+		_needles.append(n)
+	needle.free()
+	for z: float in AXLES:
+		for s: float in [-1.0, 1.0]:
 			var pivot := Node3D.new()
-			pivot.position = Vector3(x, 0.58, z)
+			pivot.position = Vector3(s * 1.08, 0.5, z)
 			add_child(pivot)
-			var wk := MeshKit.new()
-			wk.cylinder(Vector3.ZERO, 0.52, 0.52, 0.34, Color(0.07, 0.07, 0.08), Vector3(0, 0, PI / 2), 18)
-			wk.cylinder(Vector3.ZERO, 0.28, 0.28, 0.37, chrome, Vector3(0, 0, PI / 2), 8)
-			var w := wk.instance()
-			pivot.add_child(w)
-			_wheels.append(w)
-			if z < 0:
-				_front.append(pivot)
+			var spin := Node3D.new()
+			pivot.add_child(spin)
+			var w := _mesh(Mats.mesh("bus_wheel"), spin)
+			w.rotation.y = 0.0 if s > 0.0 else PI
+			_wheels.append([pivot, spin, s * 1.08, z, z < 0.0])
 
-	interior = Node3D.new()
-	interior.visible = false
-	add_child(interior)
-	var ik := MeshKit.new()
-	ik.box(Vector3(0, 1.2, -4.0), Vector3(2.4, 0.5, 0.8), Color(0.16, 0.17, 0.2))
-	ik.box(Vector3(0, 3.15, -3.6), Vector3(2.5, 0.12, 1.8), Color(0.55, 0.56, 0.58))
-	for x: float in [-1.2, 1.2]:
-		ik.box(Vector3(x, 2.2, -4.35), Vector3(0.12, 2.0, 0.14), Color(0.2, 0.21, 0.24))
-	interior.add_child(ik.instance())
-	_hand_wheel = Node3D.new()
-	var tilt := Node3D.new()
-	tilt.position = Vector3(driver_side * 0.6, 1.62, -3.55)
-	tilt.rotation.x = -0.9
-	interior.add_child(tilt)
-	tilt.add_child(_hand_wheel)
-	var hk := MeshKit.new()
-	var ring := TorusMesh.new()
-	ring.inner_radius = 0.24
-	ring.outer_radius = 0.28
-	hk.add(ring, Transform3D(Basis(Vector3.RIGHT, PI / 2), Vector3.ZERO), dark)
-	hk.box(Vector3.ZERO, Vector3(0.5, 0.05, 0.03), dark)
-	hk.box(Vector3(0, -0.12, 0), Vector3(0.05, 0.24, 0.03), dark)
-	_hand_wheel.add_child(hk.instance(0.6))
+	_board = Label3D.new()
+	_board.font = load("res://assets/fonts/Rajdhani-Bold.ttf")
+	_board.font_size = 64
+	_board.pixel_size = 0.0032
+	_board.width = 520
+	_board.modulate = Color(1.6, 0.85, 0.15)
+	_board.outline_size = 0
+	_board.position = Vector3(0, 3.185, -5.66)
+	_board.rotation = Vector3(-0.22, PI, 0)
+	_body.add_child(_board)
 
-func _lamps(pos: Vector3, color: Color, energy: float) -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	mat.emission_enabled = true
-	mat.emission = color
-	mat.emission_energy_multiplier = energy
-	var mesh := BoxMesh.new()
-	mesh.size = Vector3(0.4, 0.24, 0.06)
-	mesh.material = mat
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = _sitting()
+	mm.instance_count = 40
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9
+	for i in 40:
+		var at := (i * 17) % 40
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * rng.randf_range(0.92, 1.0)), Vector3([-0.96, -0.50, 0.50, 0.96][at % 4], 0.84, -2.93 + (at / 4) * 0.87)))
+		mm.set_instance_color(i, Color.from_hsv(rng.randf(), 0.6, 0.8))
+	_riders = MultiMeshInstance3D.new()
+	_riders.multimesh = mm
+	_body.add_child(_riders)
+	set_riders(0)
+
 	for s: float in [-1.0, 1.0]:
-		var mi := MeshInstance3D.new()
-		mi.mesh = mesh
-		mi.position = Vector3(pos.x * s, pos.y, pos.z)
-		shell.add_child(mi)
-	return mat
+		var spot := SpotLight3D.new()
+		spot.position = Vector3(s * 0.95, 0.95, -6.1)
+		spot.rotation = Vector3(-0.085, -s * 0.05, 0)
+		spot.spot_range = 62.0
+		spot.spot_angle = 34.0
+		spot.spot_attenuation = 0.7
+		spot.spot_angle_attenuation = 0.8
+		spot.light_energy = 26.0
+		spot.light_color = Color(0.88, 0.94, 1.0)
+		spot.visible = false
+		_body.add_child(spot)
+		_spots.append(spot)
+	# Soft additive glow on the road, so the beams also read on wet asphalt and at Low quality.
+	var beam := PlaneMesh.new()
+	beam.size = Vector2(9, 26)
+	beam.material = Mats.get_mat("beam")
+	_beam = _mesh(beam, self)
+	_beam.rotation.y = PI
+	_beam.position = Vector3(0, 0.14, -19.2)
+	_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_beam.visible = false
+	_cabin_light = OmniLight3D.new()
+	_cabin_light.position = Vector3(0, 2.75, 0.6)
+	_cabin_light.omni_range = 6.5
+	_cabin_light.light_energy = 0.7
+	_cabin_light.light_color = Color(1.0, 0.88, 0.7)
+	_cabin_light.visible = false
+	_body.add_child(_cabin_light)
+	# Stands in for daylight bouncing around the driver's area.
+	_dash_light = OmniLight3D.new()
+	_dash_light.position = EYE + Vector3(-0.5, 0.5, 0.3)
+	_dash_light.omni_range = 3.2
+	_dash_light.light_energy = 2.0
+	_dash_light.light_specular = 0.2
+	_dash_light.light_color = Color(0.9, 0.92, 1.0)
+	_dash_light.visible = false
+	_body.add_child(_dash_light)
+	_probe = ReflectionProbe.new()
+	_probe.size = Vector3(16, 14, 22)
+	_probe.position = Vector3(0, 4.8, 0)
+	_probe.max_distance = 160.0
+	_probe.update_mode = ReflectionProbe.UPDATE_ONCE
+	_probe.cull_mask = 1
+	_probe.visible = false
+	add_child(_probe)
+	# The bus must not appear inside its own reflection.
+	for g: VisualInstance3D in find_children("*", "GeometryInstance3D", true, false):
+		g.layers = 2
+
+func _sitting() -> Mesh:
+	var m: Mesh = Mats.mesh("person_sit").duplicate()
+	for i in m.get_surface_count():
+		var mat: Material = m.surface_get_material(i)
+		if mat is ShaderMaterial:
+			mat = mat.duplicate()
+			(mat as ShaderMaterial).set_shader_parameter("walks", false)
+			m.surface_set_material(i, mat)
+	return m
+
+func attach_nav(vp: SubViewport) -> void:
+	nav = vp
+	add_child(vp)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color.BLACK
+	m.roughness = 0.2
+	m.emission_enabled = true
+	m.emission_texture = vp.get_texture()
+	m.emission_energy_multiplier = 1.0
+	for mi: MeshInstance3D in _cockpit.find_children("*", "MeshInstance3D", true, false):
+		for i in mi.mesh.get_surface_count():
+			if mi.mesh.surface_get_material(i).resource_name == "screen_nav":
+				mi.set_surface_override_material(i, m)
 
 func _player(stream: AudioStream, db: float) -> AudioStreamPlayer:
 	var p := AudioStreamPlayer.new()
@@ -247,29 +414,3 @@ func _player(stream: AudioStream, db: float) -> AudioStreamPlayer:
 	p.volume_db = db
 	add_child(p)
 	return p
-
-## One loop of a synthetic diesel note; every partial fits the loop exactly.
-func _engine_wave() -> AudioStreamWAV:
-	return _wave(8000, func(t: float) -> float:
-		var p := TAU * t * 20.0
-		var s := sin(p) * 0.5 + sin(p * 0.5) * 0.35 + sin(p * 2.0 + 0.6) * 0.3 + sin(p * 3.0) * 0.16 + sin(p * 5.5) * 0.08
-		return s * (0.75 + 0.25 * sin(p * 0.25)) * 0.6)
-
-func _horn_wave() -> AudioStreamWAV:
-	return _wave(22050, func(t: float) -> float:
-		var a := TAU * t * 370.0
-		var b := TAU * t * 466.0
-		return (sin(a) + sin(b) + 0.4 * sin(a * 2.0) + 0.4 * sin(b * 3.0)) * 0.28)
-
-func _wave(count: int, f: Callable) -> AudioStreamWAV:
-	var data := PackedByteArray()
-	data.resize(count * 2)
-	for i in count:
-		data.encode_s16(i * 2, int(clampf(f.call(float(i) / count), -1.0, 1.0) * 32000.0))
-	var w := AudioStreamWAV.new()
-	w.format = AudioStreamWAV.FORMAT_16_BITS
-	w.mix_rate = 22050
-	w.data = data
-	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	w.loop_end = count
-	return w
