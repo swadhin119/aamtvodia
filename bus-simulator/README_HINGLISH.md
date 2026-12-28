@@ -33,6 +33,11 @@ Menu > Career. Ek shift = ek line par shuru se aakhir tak, har stop par passenge
 - **Rank:** XP se badhta hai aur nayi lines kholta hai: City Circle se Odisha Grand Tour tak.
 - **Diesel aur haalat:** chalane se diesel ghatta hai, takkar se bus kharab hoti hai aur khinchaav kam hota hai. Tanki khaali ho to service van paise lekar diesel deti hai.
 - **Drivers:** Senior Driver rank se 5 tak driver rakho, har shift par ₹180 dete hain.
+- **Bank:** rank aur rating ke hisaab se loan. 10 shift (10 % byaaj) ya 20 shift (18 %) mein chukao, kist har shift ke baad katti hai, jaldi chukane par byaaj bachta hai. Lagataar 3 kist chooki to bank ek bus bech deta hai (pehli bus kabhi nahi).
+- **Bus market:** har 3 shift par 4 second-hand buses. Umar, km aur haalat ke hisaab se daam. Purani bus sasti hai par jaldi ghisti hai aur poori nayi kabhi nahi hoti. Nayi ya purani, dono cash se ya 20 % down + loan par. Apni bus bech bhi sakte ho (8 tak rakho).
+- **Nayi buses:** Express Coach (kiraya +20 %) aur Grand Tourer (+45 %). Sabka 3D model ek hi hai, rang aur takat alag.
+- **Bima:** ₹60 per shift, takkar ke fine aur nuksaan ka 75 % deta hai.
+- Khaali bus wale driver har shift ₹150 zyada late hain.
 - Mausam har shift par badalta hai. Beech mein chhodne par us shift ka kiraya nahi milta.
 
 ### Multiplayer Career

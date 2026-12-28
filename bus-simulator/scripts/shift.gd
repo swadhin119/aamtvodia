@@ -21,6 +21,8 @@ var fares := 0
 var crashes := 0
 var late := 0
 var resets := 0
+var comfort := 1.0              ## People pay more for a better bus.
+var insured := false
 var served := 0
 var _acc := 0.0
 var _off := 0
@@ -79,7 +81,7 @@ func serve(delta: float) -> String:
 		var m := 0.0
 		for i in range(at, to):
 			m += line["legs"][i]
-		fares += 12 + roundi(14.0 * m / 1000.0)
+		fares += roundi((12.0 + 14.0 * m / 1000.0) * comfort)
 		return "on"
 	return "go"
 
@@ -97,7 +99,10 @@ func tip() -> int:
 	return roundi(fares * maxf(0.0, (stars() - 3.0) * 0.1))
 
 func fine() -> int:
-	return crashes * CRASH_FINE
+	return crashes * each_fine()
+
+func each_fine() -> int:
+	return roundi(CRASH_FINE * (1.0 - Career.COVER)) if insured else CRASH_FINE
 
 func pay() -> int:
 	return maxi(0, fares + tip() - fine())

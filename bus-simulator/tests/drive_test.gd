@@ -599,6 +599,9 @@ func _wheel_checks(here: Dictionary) -> void:
 
 ## Drives a whole line at the wheel.
 func _line_checks(i: int, first := 0, final := 99) -> void:
+	if OS.get_environment("BUS") != "":
+		game.owned.append(OS.get_environment("BUS"))
+		game.choose_bus(OS.get_environment("BUS"))
 	var before := game.coins
 	await game.start_line(i)
 	var sh := game.shift
@@ -702,9 +705,10 @@ func _career_checks() -> void:
 	check(c.rank() == 3 and c.can_hire() and c.open_line(4), "rank opens lines and drivers")
 	c.from_dict({"xp": "x", "fuel": INF, "crew": 900, "stars": -4, "day": null})
 	check(c.xp == 0 and c.fuel == 100.0 and c.crew == Career.MAX_CREW and c.stars == 0.0 and c.day == 1, "a broken save does no harm")
+	await _bank_checks()
 	for lang: String in ["hi", "en"]:
 		TranslationServer.set_locale(lang)
-		for p: String in ["home", "career", "multi"]:
+		for p: String in ["home", "career", "multi", "bank", "market", "garage"]:
 			game._page(p)
 			await get_tree().process_frame
 			await get_tree().process_frame
@@ -790,3 +794,121 @@ func _room_career(host: bool, way: String, file: String) -> void:
 	check(await _until(func() -> bool: return net.phase == Net.OFF, 20.0) and game.stage == Game.Stage.LINE, "host gone: the shift goes on alone")
 	await _hop_to_end(false)
 	check(game.stage == Game.Stage.DONE and game.career.trips == 2, "and is paid")
+
+func _tap(n: String) -> void:
+	(game._menu.find_child(n, true, false) as Button).pressed.emit()
+
+## One shift without driving it: `carried` people, `crashes` dents.
+func _quick_shift(fares: int, crashes := 0) -> Dictionary:
+	game.shift = Shift.new(0, 1)
+	game.shift.insured = game.career.insured
+	game.shift.fares = fares
+	game.shift.crashes = crashes
+	return game._settle(false)
+
+func _bank_checks() -> void:
+	var c := game.career
+	c.from_dict({"xp": 900, "stars": 4.0})
+	game.owned = ["city"]
+	game.choose_bus("city")
+	game.coins = 100
+	# A loan taken on the page, paid back shift by shift.
+	check(c.limit() == 8000, "loan limit (₹%d)" % c.limit())
+	check(not c.borrow(c.limit() + 100, 0), "no more than the limit")
+	game._page("bank")
+	(game._menu.find_child("sum", true, false) as HSlider).value = 3000
+	_tap("term0")
+	check(game.coins == 3100 and c.loan["left"] == 3300 and c.loan["emi"] == 330, "loan of ₹3000 costs 10 x ₹330")
+	check(not c.borrow(500, 0), "one loan at a time")
+	var again := Career.new()
+	again.from_dict(JSON.parse_string(JSON.stringify(c.to_dict())))
+	check(again.loan == c.loan, "the loan is in the save")
+	var money := _quick_shift(500)
+	check(money["emi"] == 330 and game.coins == 3100 + 600 - 330 and c.settle_price() == 2700, "instalment taken, early settlement saves interest (₹%d)" % c.settle_price())
+	for i in 8:
+		_quick_shift(500)
+	money = _quick_shift(500)
+	check(c.loan.is_empty() and money["note"] != "" and c.pay_emi(500) == [0, false], "paid off after ten shifts")
+	# Second-hand: buy, drive, repair, sell.
+	var offers := c.market(game.buses)
+	check(offers.size() == 4 and str(offers) == str(c.market(game.buses)), "four offers, the same each time one looks")
+	for d in 40:
+		c.day = 1 + d * 3
+		for o: Dictionary in c.market(game.buses):
+			var fresh := int(game.model(o["model"])["price"])
+			if o["price"] < 100 or o["price"] > fresh * 0.85 or o["condition"] < 30.0 or Career.worth(fresh, o["age"], o["condition"]) >= o["price"]:
+				check(false, "odd offer %s" % o)
+	c.day = 4
+	offers = c.market(game.buses)
+	var o: Dictionary = offers[1]
+	game.coins = o["price"] + 1000
+	game._page("market")
+	_tap("buy_" + o["id"])
+	check(game.coins == 1000 and game.owned.has(o["id"]) and c.market(game.buses).size() == 3, "bought: %s, %d years, ₹%d" % [o["model"], o["age"], o["price"]])
+	game.choose_bus(o["id"])
+	check(c.fuel == 40.0 and c.condition == o["condition"] and game.bus_spec(o["id"])["wear"] > 0.7, "it comes as it is")
+	check(c.best() < 100.0 and c.wear() > c.wear("city"), "an old bus wears faster and never is like new")
+	c.condition = 80.0
+	game.choose_bus("city")
+	var file := game._load(Game.SAVE_PATH)
+	check(file["owned"].has(o["id"]), "the fleet is saved")
+	var back := Career.new()
+	back.active = "city"
+	back.from_dict(file["career"])
+	check(back.used.has(o["id"]) and back.used[o["id"]]["age"] == o["age"], "with its age")
+	check(back.car(o["id"])["condition"] == 80.0 and back.condition == 100.0, "each bus with its own state")
+	var had := game.coins
+	var worth := game.bus_worth(o["id"])
+	game._page("market")
+	_tap("sell_" + o["id"])
+	check(game.coins == had, "one tap sells nothing")
+	_tap("sell_" + o["id"])
+	check(game.coins == had + worth and game.owned == ["city"] and not c.used.has(o["id"]) and worth < o["price"] + maxf(0.0, 80.0 - o["condition"]) * Career.repair_price(int(game.model(o["model"])["price"]), o["age"]), "repairing and selling is no business: sold for ₹%d" % worth)
+	check(not game.can_sell("city"), "the first bus stays")
+	# A new bus on a loan, then nothing is paid any more.
+	game.coins = 1800
+	game._page("market")
+	_tap("loan_express")
+	check(game.coins == 0 and game.owned.has("express") and c.loan["base"] == 7200, "Express Coach with ₹1800 down")
+	game.choose_bus("express")
+	for i in 2:
+		money = _quick_shift(0)
+		check(money["late"] and game.coins == 0 and game.owned.has("express"), "missed once more, nobody goes below zero")
+	money = _quick_shift(0)
+	check(money["note"] != "" and game.owned == ["city"] and game.selected == "city" and c.active == "city" and c.loan.get("missed", 0) == 0, "after the third the bank sells the bus")
+	c.loan = {}
+	# Insurance, comfort, drivers with a bus.
+	game.coins = 1000
+	c.insured = true
+	money = _quick_shift(1000, 1)
+	check(money["premium"] == 60 and game.shift.fine() == 25, "insurance bears 75 % of the fine")
+	c.insured = false
+	var plain := Shift.new(0, 5)
+	var grand := Shift.new(0, 5)
+	grand.comfort = 1.45
+	for s: Shift in [plain, grand]:
+		while not s.over:
+			s.arrive()
+			while s.serve(0.3) != "go":
+				pass
+			s.depart()
+	check(grand.fares > plain.fares * 1.4, "a better bus earns more (₹%d, ₹%d)" % [plain.fares, grand.fares])
+	c.crew = 3
+	check(c.crew_income(1) == 540 and c.crew_income(3) == 840 and c.crew_income(8) == 990, "drivers with a spare bus bring more")
+	# Worn out: the mechanic comes.
+	game.coins = 30
+	c.condition = 0.01
+	game._burn(200.0)
+	check(c.condition == 25.0 and game.coins == 0, "breakdown: repaired even without money")
+	# Broken saves
+	c.from_dict({"loan": {"left": "x", "emi": -4, "total": 100}, "used": {"u1": 4, "u2": {"model": "city", "color": "zz"}}, "cars": [1], "gone": {}, "insured": 7})
+	check(c.loan.is_empty() and c.used.is_empty() and not c.insured and c.fuel == 100.0, "a broken bank save does no harm")
+	game.shift = null
+	# Full pages: a big fleet, a loan with missed instalments.
+	c.from_dict({"xp": 6500, "stars": 4.6, "crew": 5})
+	game.owned = ["city"]
+	game.coins = 90000
+	for m in c.market(game.buses):
+		game.buy_used(m, false)
+	c.borrow(9000, 1)
+	c.loan["missed"] = 2

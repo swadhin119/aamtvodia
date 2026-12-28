@@ -96,6 +96,7 @@ func setup(p_world: BusWorld, spec: Dictionary) -> void:
 	empty_mass = spec.get("mass", 12800.0)
 	_build()
 	paint(Color(spec["color"]), Color(spec["accent"]), spec.get("metallic", 0.6), spec.get("gloss", 0.75))
+	set_wear(spec.get("wear", 0.6))
 	audio = BusAudio.new()
 	add_child(audio)
 	audio.setup(self)
@@ -154,6 +155,11 @@ func paint(color: Color, accent: Color, metallic: float, gloss := 0.75) -> void:
 		m.set_shader_parameter("accent", accent)
 		m.set_shader_parameter("flake", metallic)
 		m.set_shader_parameter("gloss", gloss)
+
+## Dust and scratches, 0.6 on a bus in daily use
+func set_wear(k: float) -> void:
+	for m in _paint:
+		m.set_shader_parameter("wear", k)
 
 func set_touch_action(action: String, pressed: bool) -> void:
 	if action == "horn":

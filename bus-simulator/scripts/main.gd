@@ -98,7 +98,14 @@ func _ready() -> void:
 	owned = save.get("owned", ["city"])
 	selected = save.get("selected", "city")
 	paints = save.get("paints", {})
+	career.active = selected   # So that an older save's diesel goes to the bus in use.
 	career.from_dict(save.get("career", {}))
+	owned = owned.filter(func(id: Variant) -> bool: return id is String and (career.used.has(id) and not model(career.used[id]["model"]).is_empty() or not model(id).is_empty()))
+	if owned.is_empty():
+		owned = ["city"]
+	if not owned.has(selected):
+		selected = owned[0]
+	career.active = selected
 	options.merge(save.get("options", {}), true)
 	TranslationServer.set_locale(options["language"])
 	Sounds.setup_mixer()
@@ -151,7 +158,7 @@ func _notification(what: int) -> void:
 			if _menu.get_meta("page", "home") == "home":
 				get_tree().quit()
 			else:
-				_page("home")
+				_page("career" if _menu.get_meta("page") in ["bank", "market"] else "home")
 		elif stage != Stage.DONE:
 			toggle_pause()
 	elif what == NOTIFICATION_APPLICATION_PAUSED and net.phase != Net.OPEN and stage not in [Stage.MENU, Stage.DONE] and not get_tree().paused:
@@ -185,13 +192,73 @@ func _on_control(p: Vector2) -> bool:
 
 # --- Level -----------------------------------------------------------------
 
-func bus_spec(id: String) -> Dictionary:
+func model(id: String) -> Dictionary:
 	for b: Dictionary in buses:
 		if b["id"] == id:
-			var s := b.duplicate()
-			s.merge(paints.get(id, {}), true)
-			return s
-	return buses[0]
+			return b
+	return {}
+
+func bus_spec(id: String) -> Dictionary:
+	var u: Dictionary = career.used.get(id, {})
+	var s := model(u.get("model", id)).duplicate()
+	if s.is_empty():
+		return buses[0]
+	if not u.is_empty():   # Faded, tired and a little slower
+		s.merge({"id": id, "color": u["color"], "gloss": 0.42, "metallic": 0.25, "wear": 0.7 + 0.05 * u["age"], "torque_nm": s["torque_nm"] * (1.0 - 0.015 * u["age"])}, true)
+	s.merge(paints.get(id, {}), true)
+	return s
+
+## Name with the age of a second-hand bus
+func bus_name(id: String) -> String:
+	return tr(bus_spec(id)["name"]) + ("  (%d %s)" % [career.age(id), tr("years old")] if career.age(id) > 0 else "")
+
+func bus_worth(id: String) -> int:
+	return Career.worth(int(bus_spec(id)["price"]), career.age(id), career.car(id)["condition"])
+
+func repair_price() -> int:
+	return Career.repair_price(int(bus_spec(selected)["price"]), career.age())
+
+## The free bus stays, so nobody is ever left without one.
+func can_sell(id: String) -> bool:
+	return owned.has(id) and owned.size() > 1 and int(bus_spec(id)["price"]) > 0
+
+func sell_bus(id: String) -> void:
+	if can_sell(id):
+		coins += bus_worth(id)
+		_give_up(id)
+
+func _give_up(id: String) -> void:
+	owned.erase(id)
+	career.drop(id)
+	paints.erase(id)
+	if selected == id:
+		choose_bus(owned[0])
+	_save()
+
+## Buys a second-hand offer or a new bus, `on_loan` with a down payment.
+func buy_bus(price: int, take: Callable, on_loan: bool) -> bool:
+	if owned.size() >= Career.MAX_FLEET:
+		return false
+	if on_loan:
+		if not career.can_finance(price, coins):
+			return false
+		career.borrow(price - Career.finance(price), 1)
+		coins -= Career.finance(price)
+	elif coins < price:
+		return false
+	else:
+		coins -= price
+	take.call()
+	_save()
+	return true
+
+func buy_used(o: Dictionary, on_loan: bool) -> bool:
+	return buy_bus(o["price"], func() -> void:
+		career.add_used(o)
+		owned.append(o["id"]), on_loan)
+
+func buy_new(id: String, on_loan: bool) -> bool:
+	return not owned.has(id) and buy_bus(int(model(id)["price"]), func() -> void: owned.append(id), on_loan)
 
 func can_drive(m: Dictionary) -> bool:
 	var need: String = m.get("required_bus", "Any Coach")
@@ -369,9 +436,9 @@ func _update_route() -> void:
 func _on_crash(_impact: float) -> void:
 	if stage == Stage.LINE and shift and not shift.over:
 		shift.crashes += 1
-		career.condition = maxf(0.0, career.condition - clampf(_impact * 0.8, 2.0, 12.0))
+		career.condition -= clampf(_impact * 0.8, 2.0, 12.0) * (1.0 - Career.COVER if shift.insured else 1.0)
 		bus.set_pull(career.pull())
-		toast("%s ₹%d" % [tr("Crash! Fine:"), CRASH_FINE])
+		toast("%s ₹%d" % [tr("Crash! Fine:"), shift.each_fine()])
 	elif stage == Stage.FREE:
 		toast(tr("Crash!"))
 	elif stage in [Stage.TO_START, Stage.BOARDING, Stage.DRIVING]:
@@ -899,8 +966,8 @@ func _page(n: String) -> void:
 	frame.add_child(col)
 	var top := Ui.row()
 	if n != "home":
-		top.add_child(Ui.button("Back", _page.bind("home"), Ui.SLATE, 26, -0.25))
-	var title := Ui.label({"home": "ULTIMATE BUS SIMULATOR", "play": "Choose a mission", "garage": "Garage", "settings": "Settings", "multi": "Multiplayer", "career": "Career"}[n], 48)
+		top.add_child(Ui.button("Back", _page.bind("career" if n in ["bank", "market"] else "home"), Ui.SLATE, 26, -0.25))
+	var title := Ui.label({"home": "ULTIMATE BUS SIMULATOR", "play": "Choose a mission", "garage": "Garage", "settings": "Settings", "multi": "Multiplayer", "career": "Career", "bank": "Bank", "market": "Bus market"}[n], 48)
 	title.add_theme_constant_override("outline_size", 10)
 	title.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
 	top.add_child(title)
@@ -937,6 +1004,8 @@ func _page(n: String) -> void:
 		"settings": _page_settings(col)
 		"multi": _page_multi(col)
 		"career": _page_career(col)
+		"bank": _page_bank(col)
+		"market": _page_market(col)
 
 func _big_button(t: String, cb: Callable, color: Color) -> Button:
 	var b := Ui.button(t, cb, color, 32)
@@ -1026,26 +1095,29 @@ func _page_garage(col: VBoxContainer) -> void:
 	mid.add_child(p)
 	col.add_child(mid)
 	var r := Ui.row(18)
-	for b: Dictionary in buses:
-		var id: String = b["id"]
+	for id: String in owned + buses.map(func(b: Dictionary) -> String: return b["id"]).filter(func(i: String) -> bool: return not owned.has(i)):
+		var b := bus_spec(id)
 		var tag := tr("Selected") if id == selected else tr("Select") if owned.has(id) else "%s ₹%d" % [tr("Buy"), int(b["price"])]
-		var btn := _big_button("%s   %s" % [tr(b["name"]), tag], choose_bus.bind(id), Ui.GREEN if id == selected else Ui.BLUE)
+		var btn := _big_button("%s   %s" % [bus_name(id), tag], choose_bus.bind(id), Ui.GREEN if id == selected else Ui.BLUE)
 		btn.add_theme_font_size_override("font_size", 26)
-		btn.disabled = not owned.has(id) and coins < int(b["price"])
+		btn.disabled = not owned.has(id) and (coins < int(b["price"]) or owned.size() >= Career.MAX_FLEET)
+		btn.mouse_filter = Control.MOUSE_FILTER_PASS
 		r.add_child(btn)
-	col.add_child(r)
+	var strip := ScrollContainer.new()
+	strip.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	strip.custom_minimum_size.y = 92
+	strip.add_child(r)
+	col.add_child(strip)
 
 func choose_bus(id: String) -> void:
-	if not owned.has(id):
-		var price := int(bus_spec(id)["price"])
-		if coins < price:
-			return
-		coins -= price
-		owned.append(id)
+	if not owned.has(id) and not buy_new(id, false):
+		return
 	selected = id
+	career.active = id
 	_save()
 	var s := bus_spec(id)
 	bus.paint(Color(s["color"]), Color(s["accent"]), s["metallic"], s.get("gloss", 0.75))
+	bus.set_wear(s.get("wear", 0.6))
 	if stage == Stage.MENU:
 		_page("garage")
 
@@ -1123,6 +1195,8 @@ func start_line(i: int) -> void:
 
 func _take_line(i: int, seed_: int) -> void:
 	shift = Shift.new(i, seed_)
+	shift.comfort = bus_spec(selected).get("comfort", 1.0)
+	shift.insured = career.insured
 	stage = Stage.LINE
 	_queued = -1
 	_last_at = Vector3.INF
@@ -1185,8 +1259,19 @@ func _run_line(delta: float) -> void:
 			else:
 				_next_stop()
 
-## Diesel for the metres driven. Nobody gets stranded: an empty tank brings the service van.
+## Diesel and wear for the metres driven. Nobody gets stranded: the service van comes for an empty tank or a breakdown.
 func _burn(metres: float) -> void:
+	var car := career.car()
+	car["km"] += metres / 1000.0
+	career.condition -= metres / 1000.0 * career.wear()
+	if career.condition <= 0.0:
+		var bill := mini(coins, 25 * repair_price() + 150)
+		coins -= bill
+		career.condition = 25.0
+		shift.time += 20.0
+		bus.set_pull(career.pull())
+		_save()
+		toast("%s ₹%d" % [tr("Breakdown! The mechanic got the bus going again:"), bill])
 	career.fuel -= metres / 1000.0 * Career.PER_KM
 	if career.fuel <= 0.0:
 		var cost := mini(coins, 25 * Career.DIESEL + 150)
@@ -1217,15 +1302,22 @@ func _end_line() -> void:
 	set_goal("")
 	bus.release_all()
 	var pay := shift.pay()
-	var crew := career.crew * Career.CREW_INCOME
-	coins += pay + crew
-	var promoted := career.book(shift, pay, together)
-	_save()
+	var money := _settle(together)
+	var promoted: String = money["promoted"]
 	var lines: Array = ["%s: %s     %s: %d     XP +%d" % [tr("Rating"), _stars(shift.stars()), tr("Passengers"), shift.carried, shift.xp()],
 		"%s ₹%d   %s ₹%d" % [tr("Fares"), shift.fares, tr("Tips"), shift.tip()] + ("   %s -₹%d" % [tr("Fines"), shift.fine()] if shift.fine() > 0 else "")]
-	if crew > 0:
-		lines.append("%s: ₹%d" % [tr("Your drivers earned"), crew])
-	lines.append("%s: ₹%d" % [tr("Earned"), pay + crew])
+	var fixed: Array = []
+	if money["crew"] > 0:
+		fixed.append("%s ₹%d" % [tr("Your drivers earned"), money["crew"]])
+	if money["premium"] > 0:
+		fixed.append("%s -₹%d" % [tr("Insurance"), money["premium"]])
+	if money["emi"] > 0 or money["late"]:
+		fixed.append("%s -₹%d%s" % [tr("Loan"), money["emi"], " " + tr("(not paid in full!)") if money["late"] else ""])
+	if not fixed.is_empty():
+		lines.append("   ".join(fixed))
+	lines.append("%s: ₹%d" % [tr("Earned"), pay + money["crew"] - money["premium"] - money["emi"]])
+	if money["note"] != "":
+		lines.append(money["note"])
 	if promoted != "":
 		lines.append("%s %s" % [tr("Promoted!"), tr(promoted)])
 	if together:
@@ -1251,6 +1343,29 @@ func _end_line() -> void:
 		await show_menu()
 		_page("career")), Ui.button("Menu", show_menu, Ui.SLATE)])
 
+## Everything that is due after a shift: pay, drivers, insurance and the bank.
+func _settle(together: bool) -> Dictionary:
+	var pay := shift.pay()
+	var crew := career.crew_income(owned.size())
+	coins += pay + crew
+	var promoted := career.book(shift, pay, together)
+	var premium := mini(coins, Career.PREMIUM) if shift.insured else 0
+	coins -= premium
+	var paid := career.pay_emi(coins)
+	coins -= paid[0]
+	var note := ""
+	if career.bank_acts():
+		var mine: Array = owned.filter(can_sell)
+		mine.sort_custom(func(a: String, b: String) -> bool: return bus_worth(a) > bus_worth(b))
+		if not mine.is_empty():
+			note = "%s %s" % [tr("The bank took and sold a bus:"), bus_name(mine[0])]
+			coins += career.seize(bus_worth(mine[0]))
+			_give_up(mine[0])
+	elif paid[0] > 0 and career.loan.is_empty():
+		note = tr("The loan is paid off!")
+	_save()
+	return {"promoted": promoted, "crew": crew, "premium": premium, "emi": paid[0], "late": paid[1], "note": note}
+
 func _close_report() -> void:
 	_clear_dialog()
 	_hud.visible = true
@@ -1267,9 +1382,7 @@ func _shift_called() -> void:
 	if busy or stage not in [Stage.FREE, Stage.LINE] or net.phase != Net.OPEN or net.call_.is_empty() or _run == int(net.call_["run"]):
 		return
 	if stage == Stage.LINE and shift and not shift.over:   # The host moved on; what was carried so far still counts.
-		coins += shift.pay()
-		career.book(shift, shift.pay(), true)
-		_save()
+		_settle(true)
 	_run = net.call_["run"]
 	_team_paid = true
 	get_tree().paused = false
@@ -1372,9 +1485,10 @@ func _page_career(col: VBoxContainer) -> void:
 	c.add_child(_bar(1.0 if next < 0 else inverse_lerp(float(Career.ranks[career.rank()]["xp"]), next, career.xp), Ui.AMBER))
 	c.add_child(Ui.label("XP %d%s     %s %s" % [career.xp, " / %d" % next if next > 0 else "", tr("Rating"), _stars(career.stars)], 20))
 	c.add_child(Ui.label("%s %d     %s %d     %s %d" % [tr("Shift no."), career.day, tr("Passengers"), career.carried, tr("Team level"), career.team_level()], 20, Color(0.72, 0.80, 0.90)))
-	for item: Array in [["Diesel", "fuel", Career.DIESEL, "Fill up", Ui.CYAN], ["Bus condition", "condition", Career.REPAIR, "Repair", Ui.GREEN]]:
+	for item: Array in [["Diesel", "fuel", Career.DIESEL, "Fill up", Ui.CYAN], ["Bus condition", "condition", repair_price(), "Repair", Ui.GREEN]]:
 		var have: float = career.get(item[1])
-		var deal := Career.top_up(have, item[2], coins)
+		var top: float = 100.0 if item[1] == "fuel" else maxf(have, career.best())
+		var deal := Career.top_up(have, item[2], coins, top)
 		var line := Ui.row(10)
 		var side := Ui.column(3)
 		side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1384,7 +1498,7 @@ func _page_career(col: VBoxContainer) -> void:
 		line.add_child(side)
 		var b := Ui.button("%s ₹%d" % [tr(item[3]), deal[1]], func() -> void:
 			coins -= deal[1]
-			career.set(item[1], minf(100.0, have + deal[0]))
+			career.set(item[1], minf(top, have + deal[0]))
 			_save()
 			_page("career"), Ui.BLUE, 19)
 		b.name = item[1]
@@ -1400,7 +1514,14 @@ func _page_career(col: VBoxContainer) -> void:
 	hire.disabled = not career.can_hire() or coins < career.crew_price()
 	hire.custom_minimum_size.y = 50
 	c.add_child(hire)
-	c.add_child(Ui.label("%s: %d / %d     ₹%d %s" % [tr("Drivers"), career.crew, Career.MAX_CREW, career.crew * Career.CREW_INCOME, tr("per shift")], 19, Color(0.72, 0.80, 0.90)))
+	c.add_child(Ui.label("%s: %d / %d     ₹%d %s" % [tr("Drivers"), career.crew, Career.MAX_CREW, career.crew_income(owned.size()), tr("per shift")], 19, Color(0.72, 0.80, 0.90)))
+	var doors := Ui.row(10)
+	for item: Array in [["%s%s" % [tr("Bank"), "  -₹%d" % career.loan["emi"] if not career.loan.is_empty() else ""], "bank"], [tr("Bus market"), "market"]]:
+		var b := Ui.button(item[0], _page.bind(item[1]), Ui.CYAN, 20)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size.y = 52
+		doors.add_child(b)
+	c.add_child(doors)
 	me.add_child(c)
 	r.add_child(me)
 	var scroll := ScrollContainer.new()
@@ -1416,6 +1537,168 @@ func _page_career(col: VBoxContainer) -> void:
 		var names: Array = l["stops"].map(func(n: String) -> String: return tr(n))
 		cards.add_child(_card(l["name"], "  >  ".join(names), "%d %s   %.1f km   %s" % [names.size(), tr("stops"), Career.line_km(l), tr(look)], "",
 			"Start shift" if career.open_line(i) else "%s: %s" % [tr("Needs"), tr(Career.rank_name(int(l["rank"])))], start_line.bind(i), career.open_line(i)))
+
+func _page_bank(col: VBoxContainer) -> void:
+	var r := Ui.row(18)
+	r.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(r)
+	var c := _panel_column(r, "Loan")
+	var soft := Color(0.72, 0.80, 0.90)
+	if career.loan.is_empty():
+		var most := career.limit()
+		var sum := HSlider.new()
+		sum.name = "sum"
+		sum.min_value = 500
+		sum.max_value = most
+		sum.step = 100
+		sum.value = most / 2
+		sum.custom_minimum_size.y = 44
+		var shown := Ui.label("", 30)
+		c.add_child(shown)
+		c.add_child(sum)
+		var takes: Array[Button] = []
+		for t in Career.TERMS.size():
+			var b := Ui.button("", func() -> void:
+				if career.borrow(int(sum.value), t):
+					coins += int(sum.value)
+					_save()
+				_page("bank"), Ui.GREEN, 21)
+			b.name = "term%d" % t
+			takes.append(b)
+			c.add_child(b)
+		var fresh := func(_v: float) -> void:
+			shown.text = "₹%d" % int(sum.value)
+			for t in takes.size():
+				takes[t].text = "%d %s ₹%d" % [Career.TERMS[t][0], tr("shifts at"), Career.emi(int(sum.value), t)]
+		sum.value_changed.connect(fresh)
+		fresh.call(0.0)
+		c.add_child(_note("%s ₹%d. %s" % [tr("Your limit is"), most, tr("It grows with rank and rating.")]))
+	else:
+		var l := career.loan
+		c.add_child(Ui.label("%s ₹%d" % [tr("Still to pay"), l["left"]], 28))
+		c.add_child(_bar(1.0 - float(l["left"]) / l["total"], Ui.GREEN))
+		c.add_child(Ui.label("₹%d %s     %s %d" % [l["emi"], tr("per shift"), tr("Shifts left"), career.shifts_left()], 21, soft))
+		if l["missed"] > 0:
+			c.add_child(Ui.label("%s: %d / %d" % [tr("Missed"), l["missed"], Career.PATIENCE], 22, Color(1, 0.45, 0.4)))
+		var price := career.settle_price()
+		var b := Ui.button("%s ₹%d" % [tr("Pay off now"), price], func() -> void:
+			coins -= price
+			career.loan = {}
+			_save()
+			_page("bank"), Ui.GREEN, 22)
+		b.name = "settle"
+		b.disabled = coins < price
+		c.add_child(b)
+	c.add_child(_note("The instalment is taken after every shift. If it is missed three times in a row, the bank sells one of your buses."))
+	var safe := _panel_column(r, "Insurance")
+	var on := Ui.button("On" if career.insured else "Off", func() -> void:
+		career.insured = not career.insured
+		_save()
+		_page("bank"), Ui.GREEN if career.insured else Ui.SLATE, 24)
+	on.name = "insurance"
+	safe.add_child(on)
+	safe.add_child(Ui.label("₹%d %s" % [Career.PREMIUM, tr("per shift")], 24))
+	safe.add_child(_note("Pays 75% of crash fines and of the damage. Counts from the next shift."))
+	var sums := _panel_column(r, "Every shift")
+	var emi: int = 0 if career.loan.is_empty() else mini(career.loan["emi"], career.loan["left"])
+	var premium := Career.PREMIUM if career.insured else 0
+	var crew := career.crew_income(owned.size())
+	for item: Array in [["Your drivers", crew], ["Insurance", -premium], ["Loan", -emi], ["Total", crew - premium - emi]]:
+		var line := Ui.row(10)
+		line.add_child(Ui.label(item[0], 23, soft))
+		line.add_child(Ui.grow())
+		line.add_child(Ui.label("%s₹%d" % ["-" if item[1] < 0 else "", absi(item[1])], 25, Color(1, 0.55, 0.45) if item[1] < 0 else Ui.GREEN if item[1] > 0 else Color.WHITE))
+		sums.add_child(line)
+	sums.add_child(_note("The fares of your own shift come on top."))
+
+func _page_market(col: VBoxContainer) -> void:
+	col.add_child(_note_wide("%s %d. %s" % [tr("Shifts until new offers:"), career.market_left(), tr("A driver with one of your spare buses earns more.")]))
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	col.add_child(scroll)
+	var cards := Ui.row(16)
+	cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.add_child(cards)
+	for o: Dictionary in career.market(buses):
+		var m := model(o["model"])
+		cards.add_child(_sale(tr(m["name"]), "%s, %d %s" % [tr("Second-hand"), o["age"], tr("years old")], "%d,000 km   %s %d%%" % [int(o["km"]) / 1000, tr("Bus condition"), int(o["condition"])], m, o["price"], func(on_loan: bool) -> bool: return buy_used(o, on_loan), Color(o["color"]), o["id"]))
+	for m: Dictionary in buses:
+		if not owned.has(m["id"]):
+			cards.add_child(_sale(tr(m["name"]), tr("New"), "0 km   %s 100%%" % tr("Bus condition"), m, int(m["price"]), func(on_loan: bool) -> bool: return buy_new(m["id"], on_loan), Color(m["color"]), m["id"]))
+	for id: String in owned:
+		var card := _sale_card(bus_name(id), tr("In use") if id == selected else tr("Yours"), "%d km   %s %d%%" % [int(career.car(id)["km"]), tr("Bus condition"), roundi(career.car(id)["condition"])], bus_spec(id), Color(bus_spec(id)["color"]))
+		var use := Ui.button("In use" if id == selected else "Drive this bus", func() -> void:
+			choose_bus(id)
+			_page("market"), Ui.GREEN, 21)
+		use.disabled = id == selected
+		use.mouse_filter = Control.MOUSE_FILTER_PASS
+		card.get_child(0).add_child(use)
+		if can_sell(id):
+			var sell := Ui.button("%s ₹%d" % [tr("Sell"), bus_worth(id)], func() -> void: pass, Ui.SLATE, 21)
+			sell.name = "sell_" + id
+			sell.mouse_filter = Control.MOUSE_FILTER_PASS
+			sell.pressed.connect(func() -> void:   # Twice, so a slip of the finger sells nothing.
+				if sell.has_meta("sure"):
+					sell_bus(id)
+					_page("market")
+				else:
+					sell.set_meta("sure", true)
+					sell.text = "%s ₹%d" % [tr("Tap again to sell"), bus_worth(id)])
+			card.get_child(0).add_child(sell)
+		cards.add_child(card)
+
+func _sale_card(title: String, a: String, b: String, m: Dictionary, color: Color) -> PanelContainer:
+	var p := Ui.panel(Color(0.04, 0.06, 0.1, 0.88), 18, 10)
+	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	p.mouse_filter = Control.MOUSE_FILTER_PASS
+	var c := Ui.column(8)
+	c.mouse_filter = Control.MOUSE_FILTER_PASS
+	c.custom_minimum_size.x = 330
+	var chip := Panel.new()
+	chip.custom_minimum_size.y = 14
+	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chip.add_theme_stylebox_override("panel", Ui.box(color, 5))
+	c.add_child(chip)
+	c.add_child(Ui.label(title, 26, Ui.AMBER))
+	c.add_child(Ui.label(a, 21))
+	c.add_child(Ui.label(b, 19, Color(0.72, 0.80, 0.90)))
+	c.add_child(Ui.label("%d km/h   %s +%d%%" % [int(m["max_speed_kmh"]), tr("Fares"), roundi((m.get("comfort", 1.0) - 1.0) * 100.0)], 19, Color(0.72, 0.80, 0.90)))
+	p.add_child(c)
+	return p
+
+func _sale(title: String, a: String, b: String, m: Dictionary, price: int, buy: Callable, color: Color, id: String) -> PanelContainer:
+	var p := _sale_card(title, a, b, m, color)
+	var room := owned.size() < Career.MAX_FLEET
+	var cash := Ui.button("%s ₹%d" % [tr("Buy"), price], func() -> void:
+		buy.call(false)
+		_page("market"), Ui.AMBER, 22)
+	cash.name = "buy_" + id
+	cash.disabled = coins < price or not room
+	var part := price - Career.finance(price)
+	var why := "%s ₹%d + ₹%d x %d" % [tr("On loan"), Career.finance(price), Career.emi(part, 1), Career.TERMS[1][0]]
+	if not career.loan.is_empty():
+		why = tr("One loan at a time")
+	elif part > career.limit():
+		why = tr("Over your loan limit")
+	var owe := Ui.button(why, func() -> void:
+		buy.call(true)
+		_page("market"), Ui.BLUE, 19)
+	owe.name = "loan_" + id
+	owe.disabled = not career.can_finance(price, coins) or not room
+	for k: Button in [cash, owe]:
+		k.mouse_filter = Control.MOUSE_FILTER_PASS
+		p.get_child(0).add_child(k)
+	return p
+
+func _note_wide(text: String) -> Label:
+	var l := _note(text)
+	l.add_theme_font_size_override("font_size", 21)
+	l.add_theme_color_override("font_color", Color.WHITE)
+	l.add_theme_constant_override("outline_size", 8)
+	l.add_theme_color_override("font_outline_color", Ui.NAVY)
+	return l
 
 func _bar(part: float, color: Color) -> ProgressBar:
 	var b := ProgressBar.new()
