@@ -10,7 +10,7 @@ from shapely.geometry import LineString, Polygon, box, Point
 from shapely.ops import unary_union
 from build_textures import noise, ss
 OUT = Path(sys.argv[1]); HALF = 2400; CH = 240; NC = 20; STEP = 8; rnd = random.Random(11)
-PROTO = "bld_tower_a bld_tower_b bld_office_a bld_office_b bld_apart_a bld_apart_b bld_apart_c bld_stone_a bld_stone_b bld_alpine_a bld_alpine_b temple tree_broad_a tree_broad_b tree_pine_a tree_pine_b tree_palm bush tuft lamp busstop rail pier person_a person_b boulder".split()
+PROTO = "pothole bld_tower_a bld_tower_b bld_office_a bld_office_b bld_apart_a bld_apart_b bld_apart_c bld_stone_a bld_stone_b bld_alpine_a bld_alpine_b temple tree_broad_a tree_broad_b tree_pine_a tree_pine_b tree_palm bush tuft lamp busstop rail pier person_a person_b boulder".split()
 SIZE = dict(bld_tower_a=(25.6, 25.6), bld_tower_b=(28.8, 19.2), bld_office_a=(25.6, 19.2), bld_office_b=(19.2, 16), bld_apart_a=(12.8, 12.8), bld_apart_b=(16, 12.8), bld_apart_c=(9.6, 12.8), bld_stone_a=(16, 12.8), bld_stone_b=(12.8, 12.8), bld_alpine_a=(12.8, 9.6), bld_alpine_b=(9.6, 9.6))
 CLASS = {"street": dict(half=5.4, med=0, n=1, walk=3.6), "avenue": dict(half=8.9, med=1.0, n=2, walk=4.4), "highway": dict(half=9.2, med=1.0, n=2, walk=0), "rural": dict(half=4.3, med=0, n=1, walk=0)}
 LANE = 3.5
@@ -127,6 +127,9 @@ def strip(e, s0, s1, r, w, name, dash=None, y=.022):
     while s < s1 - .3:
         t = min(s1, s + (dash[0] if dash else 6)); a, b = [off(L, s, r - w / 2)[:2], off(L, s, r + w / 2)[:2]], [off(L, t, r - w / 2)[:2], off(L, t, r + w / 2)[:2]]
         p = [a[0], b[0], b[1], a[1]]; quad(key(*a[0]), name, [(x, float(H0(x, z)) + y, z) for x, z in p]); s = t + (dash[1] if dash else 0)
+for e in edges:  # Dusty shoulders where the tarmac meets open ground.
+    if not e["c"]["walk"] and not e["bridge"]:
+        for sg in (-1, 1): strip(e, 2, e["len"] - 2, sg * (e["c"]["half"] + .55), 1.7, "shoulder", None, -.015)
 for e in edges:
     c = e["c"]; a, b = trim(e, 1)
     if b - a < 8: continue
@@ -244,8 +247,20 @@ for nm, cnt, dm in (("bush", 9000, 1.6), ("tuft", 26000, .8), ("boulder", 1500, 
     for x, z in scatter(cnt, dm, 26, 1.5):
         if ok(x, z, dm) and Tz(x, z) > 2.5: put(nm, x, z, rnd.random() * 6.28, rnd.uniform(.6, 1.5), (rnd.uniform(.75, 1.1),) * 3, Tz(x, z) - .06)
 
+# Potholes sit in the wheel tracks; the bus suspension reads the same list.
+potholes = []; prnd = random.Random(12)
+for e in edges:
+    c = e["c"]; a, b = trim(e, 6); s = a + prnd.uniform(5, 60); gap = {"rural": 55, "street": 95, "avenue": 190, "highway": 210}[e["kind"]]
+    if e["bridge"] or b - a < 30: continue
+    while s < b:
+        for _ in range(prnd.choice([1, 1, 2, 3])):
+            lane = c["med"] + (prnd.randrange(c["n"]) + .5) * LANE + prnd.choice([-1.05, 1.05]) + prnd.uniform(-.2, .2); r = prnd.uniform(.28, .75); x, z = off(e["line"], min(b, s + prnd.uniform(0, 7)), prnd.choice([-1, 1]) * min(lane, c["half"] - .8))[:2]
+            if any(math.dist((x, z), p["pos"]) < 14 for p in places) or not asph.contains(Point(x, z).buffer(r)): continue
+            potholes.append([round(x, 2), round(z, 2), round(r, 2), round(prnd.uniform(.025, .065), 3)]); put("pothole", x, z, prnd.random() * 6.28, r, y=float(H0(x, z)) + .012)
+        s += prnd.expovariate(1 / gap) + 12
+
 # --- Pack
-KINDS = ["asphalt", "paving", "concrete", "median", "white", "yellow"]; blob = bytearray(); index = {}
+KINDS = ["asphalt", "paving", "concrete", "median", "white", "yellow", "shoulder"]; blob = bytearray(); index = {}
 for cx in range(NC):
     for cz in range(NC):
         k = (cx, cz); start = len(blob); S_ = surf.get(k, {}); blob += struct.pack("<I", len(S_))
@@ -255,7 +270,7 @@ for cx in range(NC):
         for nm, L in Q.items(): v = np.array(L, "<f4"); v[:, 0] -= ox; v[:, 2] -= oz; blob += struct.pack("<II", PROTO.index(nm), len(L)) + v.tobytes()
         index[f"{cx},{cz}"] = [start, len(blob) - start]
 (OUT / "chunks.bin").write_bytes(blob)
-json.dump(dict(half=HALF, chunk=CH, step=STEP, protos=PROTO, kinds=KINDS, lane=LANE, lake=[*lk, lvl, 260], classes=CLASS, nodes=[[round(a, 2), round(b, 2), round(R[i], 1)] for i, (a, b) in enumerate(nodes)], places=places, index=index,
+json.dump(dict(half=HALF, chunk=CH, step=STEP, protos=PROTO, kinds=KINDS, lane=LANE, lake=[*lk, lvl, 260], classes=CLASS, nodes=[[round(a, 2), round(b, 2), round(R[i], 1)] for i, (a, b) in enumerate(nodes)], places=places, potholes=potholes, index=index,
     edges=[dict(a=e["a"], b=e["b"], kind=e["kind"], zone=e["zone"], bridge=e["bridge"] or [], pts=[round(v, 2) for p in e["line"].coords for v in p]) for e in edges]), open(OUT / "world.json", "w"), separators=(",", ":"))
 # Overview image for the map screen.
 from PIL import Image

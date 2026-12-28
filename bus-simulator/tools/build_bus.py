@@ -58,14 +58,20 @@ if what == "body":
     for s in (-1, 1):
         d.tube([(s * 1.10, 3.16, -5.55), (s * 1.24, 3.22, -5.86), (s * 1.42, 3.14, -6.08), (s * 1.50, 2.94, -6.14)], [.045, .042, .04, .036], "chrome", 10)
         d.x = T((s * 1.50, 2.66, -6.12), (0, s * -.18, 0)); d.box((0, 0, 0), (.25, .56, .15), "black", bevel=.05); d.box((0, .02, .077), (.21, .48, .006), "mirror", bevel=.002); d.x = Matrix.Identity(4)
-    # Wipers.
-    for x0, x1 in ((.55, -.35), (-.55, -1.02)):
-        d.tube([(x0, 1.16, -6.06), (x1 + .12, 1.235, -6.05)], .013, "black", 6); d.tube([(x1 + .55, 1.20, -6.055), (x1 - .15, 1.275, -6.03)], .014, "black", 5)
+    # Wipers: separate objects that turn about their spindles.
+    arms = []
+    for nm, x0 in (("wiper_l", -1.02), ("wiper_r", .04)):
+        q = Kit(); q.lathe([(0, -.03), (.03, -.03), (.035, .02)], "black", 10, "z", (x0, 1.17, -6.055)); q.tube([(x0, 1.17, -6.08), (x0 + .25, 1.20, -6.085), (x0 + .60, 1.215, -6.075)], [.013, .011, .008], "black", 6)
+        q.box((x0 + .60, 1.222, -6.066), (.74, .016, .014), "black"); q.box((x0 + .60, 1.222, -6.055), (.74, .008, .012), "tyre"); arms.append(q.obj(nm, 35, origin=(x0, 1.17, -6.055)))
+    # Exhaust, tow eye, mud flaps, side steps, roof ladder, aerial.
+    d.tube([(-.72, .34, 5.2), (-.72, .33, 5.95), (-.72, .31, 6.10)], [.055, .055, .058], "rim", 14, caps=False); d.lathe([(.048, 0), (0, 0)], "black", 14, "z", (-.72, .32, 6.0))
+    for s in (-1, 1): d.box((s * 1.02, .30, 4.92), (.42, .42, .015), "tyre"); d.box((s * 1.02, .30, -2.62), (.36, .40, .015), "tyre")
+    d.tube([(.35, .40, 6.02), (.35, .40, 6.09), (.42, .40, 6.09), (.42, .40, 6.02)], .014, "black", 6); d.tube([(.7, 3.48, -4.6), (.72, 4.1, -4.4)], .006, "black", 5)
     d.box((0, .74, -6.055), (.52, .125, .012), "plate", 0, faces="z"); d.poly([(.25, .68, -6.066), (-.25, .68, -6.066), (-.25, .80, -6.066), (.25, .80, -6.066)], "plate", [(0, 0), (1, 0), (1, 1), (0, 1)])
     d.poly([(-.25, .78, 6.02), (.25, .78, 6.02), (.25, .90, 6.02), (-.25, .90, 6.02)], "plate", [(0, 0), (1, 0), (1, 1), (0, 1)])
     for s in (-1, 1): d.box((s * .85, .42, 6.0), (.5, .1, .12), "black", bevel=.03)
     detail = d.obj("detail", 35)
-    bake_ao([shell, detail], 1.6, 32, 0.0); export(OUT + "/bus_body.glb")
+    bake_ao([shell, detail, *arms], 1.6, 32, 0.0); export(OUT + "/bus_body.glb")
     reset(); body(4).obj("coach_high_poly", 50); bpy.ops.wm.save_as_mainfile(filepath=os.path.dirname(os.path.abspath(__file__)) + "/coach_high_poly.blend", compress=True); print("HIGH", sum(len(p.vertices) - 2 for p in bpy.data.objects[0].data.polygons))
 
 if what == "wheel":

@@ -7,7 +7,7 @@ const HI := {
 	"Choose a mission": "मिशन चुनें", "Free Drive": "फ्री ड्राइव", "Reward": "इनाम", "Time": "समय", "passengers": "यात्री", "No timer, no fines": "न समय सीमा, न जुर्माना",
 	"Explore the whole map": "पूरा नक्शा घूमें", "Selected": "चुनी गई", "Select": "चुनें", "Buy": "खरीदें", "Paint": "रंग", "Colour": "रंग", "Shade": "गहराई", "Brightness": "चमक", "Metallic": "मेटैलिक",
 	"Top speed": "अधिकतम गति", "Graphics": "ग्राफिक्स", "Low": "कम", "Medium": "मध्यम", "High": "अच्छा", "Ultra": "अल्ट्रा", "Sound": "आवाज़", "Show FPS": "FPS दिखाएं", "On": "चालू", "Off": "बंद",
-	"Pause": "रोकें", "View": "कैमरा", "Reset": "रीसेट", "Lights": "लाइट", "GO": "चलो", "BRAKE": "ब्रेक", "HORN": "हॉर्न", "Gear": "गियर", "Paused": "रुका हुआ", "Resume": "जारी रखें", "Restart": "फिर से", "Menu": "मेन्यू",
+	"Pause": "रोकें", "View": "कैमरा", "Reset": "रीसेट", "Lights": "लाइट", "GO": "चलो", "BRAKE": "ब्रेक", "HORN": "हॉर्न", "Horn": "हॉर्न", "Day and night": "दिन और रात", "Air": "एयर", "Electric": "इलेक्ट्रिक", "Musical": "म्यूज़िकल", "Gear": "गियर", "Paused": "रुका हुआ", "Resume": "जारी रखें", "Restart": "फिर से", "Menu": "मेन्यू",
 	"Play again": "फिर खेलें", "Mission complete!": "मिशन पूरा!", "Mission failed": "मिशन असफल", "Time left": "बचा समय", "Crashes": "टक्कर", "Earned": "कमाई", "Time ran out.": "समय समाप्त हो गया।",
 	"Pick up at": "यहां से यात्री लें", "Boarding": "चढ़ रहे हैं", "Getting off": "उतर रहे हैं", "Drive to": "यहां जाएं", "Stop inside the marked bay": "निशान वाली जगह पर रुकें", "All aboard!": "सब बैठ गए!",
 	"Crash! Fine:": "टक्कर! जुर्माना:", "Crash!": "टक्कर!", "Back on the road": "सड़क पर वापस", "Arrived!": "पहुंच गए!", "Tap a stop to set a route": "रास्ता चुनने के लिए स्टॉप दबाएं", "Needs": "चाहिए", "Loading": "लोड हो रहा है",

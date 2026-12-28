@@ -9,7 +9,7 @@ const SAVE_PATH := "user://save.json"
 const SECONDS_PER_MINUTE := 12.0
 const CRASH_FINE := 100
 const SECONDS_PER_PASSENGER := 0.2
-const LOOKS := [["Day", "day"], ["Sunset", "sunset"], ["Night", "night"], ["Rain", "rain"], ["Night rain", "night_rain"]]
+const LOOKS := [["Day", "day"], ["Sunset", "sunset"], ["Night", "night"], ["Rain", "rain"], ["Night rain", "night_rain"], ["Day and night", "day"]]
 const LEVELS := ["Low", "Medium", "High", "Ultra"]
 
 var missions: Array = []
@@ -18,13 +18,14 @@ var coins := 0
 var owned: Array = ["city"]
 var selected := "city"
 var paints := {}
-var options := {"quality": 1, "sound": true, "fps": false, "language": "en", "look": 0}
+var options := {"quality": 1, "sound": true, "fps": false, "language": "en", "look": 0, "horn": 0}
 
 var world: BusWorld
 var sky: SkyRig
 var bus: BusController
 var traffic: Traffic
 var camera: FollowCamera
+var ambience: Ambience
 var stage := Stage.MENU
 var mission: Dictionary = {}
 var time_left := 0.0
@@ -52,6 +53,9 @@ var _mini: MapView
 var _nav: MapView
 var _big: MapView
 var _route_edge := -1
+var _indoors := 0.0
+var _was_dark := false
+var _signal_buttons := {}
 var _bay: MeshInstance3D
 
 func _ready() -> void:
@@ -65,6 +69,7 @@ func _ready() -> void:
 	paints = save.get("paints", {})
 	options.merge(save.get("options", {}), true)
 	TranslationServer.set_locale(options["language"])
+	Sounds.setup_mixer()
 	AudioServer.set_bus_mute(0, not options["sound"])
 	sky = SkyRig.new()
 	add_child(sky)
@@ -75,6 +80,9 @@ func _ready() -> void:
 	camera.world = world
 	add_child(camera)
 	camera.make_current()
+	ambience = Ambience.new()
+	ambience.world = world
+	add_child(ambience)
 	_build_bay()
 	_build_ui()
 	show_menu()
@@ -116,6 +124,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_R: recover()
 		KEY_M: toggle_map()
 		KEY_L: bus.set_headlights(not bus.headlights)
+		KEY_Q: bus.set_signal(-1)
+		KEY_E: bus.set_signal(1)
 		KEY_ESCAPE: toggle_pause()
 
 func _on_control(p: Vector2) -> bool:
@@ -171,6 +181,10 @@ func _spawn(at: Transform3D, cars: int) -> void:
 		v.bus = bus
 		v.traffic = traffic
 	camera.target = bus
+	bus.wipers = world.wet > 0.3
+	bus.audio.horn_kind = int(options["horn"])
+	ambience.bus = bus
+	_was_dark = sky.is_dark()
 
 func _spot(place: String, back := 0.0) -> Transform3D:
 	var p: Dictionary = world.places[place]
@@ -189,6 +203,7 @@ func _begin(s: Stage, at: Transform3D, cars: int, look: String, foggy: bool) -> 
 	# Two frames, so the loading cover is really on screen before the heavy work starts.
 	await get_tree().process_frame
 	await get_tree().process_frame
+	world.wet = 1.0 if look.contains("rain") else 0.0
 	sky.set_look(look, foggy, 235.0 if s == Stage.MENU else 35.0)
 	_spawn(at, cars)
 	stage = s
@@ -207,6 +222,8 @@ func _begin(s: Stage, at: Transform3D, cars: int, look: String, foggy: bool) -> 
 func start_free() -> void:
 	mission = {}
 	await _begin(Stage.FREE, _spot("Bhubaneswar Bus Terminal"), 22, LOOKS[int(options["look"])][1], false)
+	if int(options["look"]) == LOOKS.size() - 1:
+		sky.start_clock(9.0)
 	set_goal("")
 	bus.set_board("Free Drive")
 
@@ -300,19 +317,22 @@ func _physics_process(delta: float) -> void:
 		Stage.TO_START:
 			if at_stop(mission["start"]):
 				stage = Stage.BOARDING
+				bus.set_door(true)
 		Stage.BOARDING:
-			if at_stop(mission["start"]):
+			if bus.door >= 1.0:
 				aboard = minf(total, aboard + delta / SECONDS_PER_PASSENGER)
 				bus.set_riders(int(aboard))
 				if aboard >= total:
 					stage = Stage.DRIVING
+					bus.set_door(false)
 					set_goal(mission["destination"])
 					toast(tr("All aboard!"))
 		Stage.DRIVING:
 			if at_stop(mission["destination"]):
 				stage = Stage.ALIGHTING
+				bus.set_door(true)
 		Stage.ALIGHTING:
-			if at_stop(mission["destination"]):
+			if bus.door >= 1.0:
 				aboard = maxf(0.0, aboard - delta / SECONDS_PER_PASSENGER)
 				bus.set_riders(int(aboard))
 				if aboard <= 0.0:
@@ -391,12 +411,21 @@ func _process(delta: float) -> void:
 		_fps.text = "%d FPS" % Engine.get_frames_per_second()
 	if busy or not is_instance_valid(bus):
 		return
+	_indoors = move_toward(_indoors, 1.0 - bus.door * 0.45 if camera.mode == FollowCamera.Mode.COCKPIT and not camera.showroom else 0.0, delta * 5.0)
+	ambience.dark = sky.night
+	if sky.clock >= 0.0 and sky.is_dark() != _was_dark:
+		_was_dark = sky.is_dark()
+		bus.set_headlights(_was_dark)
+	Sounds.muffle(_indoors)
+	Sounds.ear = camera.global_position
 	sky.follow(camera, camera.mode == FollowCamera.Mode.COCKPIT and not camera.showroom)
 	if not _hud.visible:
 		return
 	_toast_time -= delta
 	_toast.modulate.a = clampf(_toast_time * 2.0, 0.0, 1.0)
 	_speed.text = str(roundi(absf(bus.current_speed_kmh)))
+	for side: int in _signal_buttons:
+		(_signal_buttons[side] as Button).modulate = Color(2.2, 1.5, 0.3) if bus.signal_lit and bus.signal_side in [side, 2] else Color.WHITE
 	_gear.text = "km/h   %s %s" % [tr("Gear"), bus.gear]
 	_timer.visible = stage != Stage.FREE
 	var dist := "" if route_m <= 0.0 else "   %.1f km" % (route_m / 1000.0) if route_m > 950.0 else "   %d m" % (roundi(route_m / 10.0) * 10)
@@ -476,6 +505,12 @@ func _build_ui() -> void:
 	_hold("BRAKE", Vector2(1, 1), Vector2(-320, -144), Vector2(140, 120), "brake", Color(0.6, 0.10, 0.08, 0.6), 28)
 	_hold("GO", Vector2(1, 1), Vector2(-164, -204), Vector2(140, 180), "accelerate", Color(0.08, 0.5, 0.24, 0.6), 38)
 	_hold("HORN", Vector2(1, 1), Vector2(-320, -226), Vector2(140, 70), "horn")
+	for item: Array in [["<<", -1, 24.0], [">>", 1, 180.0]]:
+		var s := Ui.button(item[0], func() -> void: bus.set_signal(item[1]), Ui.GLASS, 24)
+		s.size = Vector2(140, 48)
+		s.custom_minimum_size = s.size
+		_pin(s, Vector2(0, 1), Vector2(item[2], -222))
+		_signal_buttons[item[1]] = s
 	_toast = Ui.label("", 30, Ui.AMBER)
 	_toast.add_theme_constant_override("outline_size", 10)
 	_toast.add_theme_color_override("font_outline_color", Ui.NAVY)
@@ -783,6 +818,21 @@ func _page_settings(col: VBoxContainer) -> void:
 		b.custom_minimum_size.x = 130
 		g.add_child(b)
 	list.add_child(g)
+	var h := Ui.row(10)
+	h.add_child(_wide("Horn"))
+	for i in 4:
+		var hb := Ui.button(["Air", "Electric", "Low", "Musical"][i], func() -> void:
+			options["horn"] = i
+			bus.audio.horn_kind = i
+			bus.audio.horn(true)
+			get_tree().create_timer(0.7).timeout.connect(func() -> void:
+				if is_instance_valid(bus):
+					bus.audio.horn(false))
+			_save()
+			_page("settings"), Ui.AMBER if int(options["horn"]) == i else Ui.SLATE, 22)
+		hb.custom_minimum_size.x = 130
+		h.add_child(hb)
+	list.add_child(h)
 	for item: Array in [["Sound", "sound"], ["Show FPS", "fps"]]:
 		var r := Ui.row(10)
 		r.add_child(_wide(item[0]))

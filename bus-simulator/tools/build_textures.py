@@ -43,10 +43,10 @@ def ground():
     n = 1024
     # Asphalt: aggregate speckle, worn patches, crack network, sealed repairs. Alpha = roughness.
     grit = noise(n, 0, 1); fine = noise(n, .6, 2, 40); big = noise(n, 1.8, 3)
-    d1, d2 = worley(n, 34, 4, 170); crack = (1 - ss(.8, 3.2, d2 - d1)) * ss(.5, .62, noise(n, 1.8, 5))
-    e1, e2 = worley(n, 420, 6, 60); crack = np.maximum(crack, (1 - ss(.6, 2, e2 - e1)) * ss(.68, .76, noise(n, 1.9, 7)))
+    d1, d2 = worley(n, 34, 4, 170); crack = (1 - ss(.5, 2.2, d2 - d1)) * ss(.60, .72, noise(n, 1.8, 5))
+    e1, e2 = worley(n, 420, 6, 60); crack = np.maximum(crack, (1 - ss(.6, 2, e2 - e1)) * ss(.80, .88, noise(n, 1.9, 7)))
     base = .20 + .09 * (big - .5) + .13 * (grit - .5) + .05 * (fine - .5)
-    patch = ss(.60, .615, noise(n, 2.4, 9)); base = mix(base, base * .78, patch) * (1 - .62 * crack)
+    patch = ss(.70, .715, noise(n, 2.4, 9)); base = mix(base, base * .88, patch) * (1 - .45 * crack)
     alb = base[..., None] * col([1.02, 1.0, .97])
     save("asphalt", np.dstack([alb, .80 + .16 * (grit - .5) + .12 * (big - .5) + .1 * crack]))
     save("asphalt_n", normal(.55 * grit + .5 * fine - 2.2 * crack + .6 * patch, 1.1))
@@ -285,7 +285,7 @@ def sky(only=None):
         g = np.clip(d @ s, 0, 1); c = mix(col(hor), col(zen), (1 - np.exp(-e * 4.2))[..., None])
         return c + col(glow) * ((g ** gp * .55 + g ** (gp * 12) * .8) * (1 - .55 * e))[..., None]
     for name, s, zen, hor, glow, gp, layers in [
-        ("day", sun(35, 42), [.10, .25, .55], [.58, .72, .84], [.5, .45, .35], 9, [(71, .50, [.98, .98, .97], [.50, .56, .65], 1.7, .25), (72, .56, [.95, .96, .97], [.66, .73, .82], 4, .35)]),
+        ("day", sun(35, 42), [.17, .29, .47], [.66, .72, .76], [.5, .45, .35], 9, [(71, .50, [.93, .93, .92], [.55, .60, .66], 1.7, .32), (72, .56, [.95, .96, .97], [.66, .73, .82], 4, .35)]),
         ("sunset", sun(35, 9), [.12, .17, .33], [.93, .56, .30], [1.0, .55, .18], 5, [(74, .43, [1.0, .55, .32], [.27, .19, .26], 1.5, .22), (75, .50, [1.0, .72, .42], [.50, .30, .33], 4.2, .3)]),
         ("rain", sun(35, 40), [.27, .30, .34], [.50, .54, .57], [.1, .1, .1], 3, [(77, .30, [.55, .58, .61], [.22, .24, .28], 1.3, .4)])]:
         if only and name != only: continue

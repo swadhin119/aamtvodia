@@ -3,12 +3,16 @@ extends Node3D
 ## Sun, sky, fog, rain and the graphics quality levels.
 
 const LOOKS := {
-	"day": {"sun": Color(1.0, 0.95, 0.86), "power": 1.45, "elev": 42.0, "amb": 1.45, "tone": Color(0.62, 0.72, 0.88), "fog": Color(0.62, 0.73, 0.83), "night": 0.0, "wet": 0.0, "exposure": 1.0},
-	"sunset": {"sun": Color(1.0, 0.62, 0.33), "power": 2.0, "elev": 11.0, "amb": 2.1, "tone": Color(0.62, 0.52, 0.60), "fog": Color(0.80, 0.50, 0.33), "night": 0.35, "wet": 0.0, "exposure": 1.05},
-	"rain": {"sun": Color(0.75, 0.8, 0.88), "power": 0.4, "elev": 55.0, "amb": 1.9, "tone": Color(0.60, 0.66, 0.74), "fog": Color(0.46, 0.50, 0.54), "night": 0.25, "wet": 1.0, "exposure": 1.0},
-	"night": {"sun": Color(0.55, 0.65, 0.95), "power": 0.3, "elev": 42.0, "amb": 3.4, "tone": Color(0.26, 0.32, 0.52), "fog": Color(0.035, 0.042, 0.065), "night": 1.0, "wet": 0.0, "exposure": 1.25},
-	"night_rain": {"sun": Color(0.55, 0.65, 0.95), "power": 0.2, "elev": 42.0, "amb": 3.4, "tone": Color(0.26, 0.32, 0.50), "fog": Color(0.03, 0.036, 0.05), "night": 1.0, "wet": 1.0, "exposure": 1.25},
+	"day": {"sky": "day", "sun": Color(1.0, 0.94, 0.85), "power": 2.3, "elev": 42.0, "amb": 1.75, "tone": Color(0.62, 0.69, 0.78), "fog": Color(0.66, 0.71, 0.75), "haze": 2600.0, "night": 0.0, "wet": 0.0, "exposure": 1.0},
+	"sunset": {"sky": "sunset", "sun": Color(1.0, 0.66, 0.40), "power": 2.2, "elev": 11.0, "amb": 1.9, "tone": Color(0.58, 0.54, 0.62), "fog": Color(0.74, 0.55, 0.43), "haze": 2200.0, "night": 0.35, "wet": 0.0, "exposure": 1.1},
+	"rain": {"sky": "rain", "sun": Color(0.78, 0.82, 0.88), "power": 0.45, "elev": 55.0, "amb": 2.1, "tone": Color(0.62, 0.66, 0.71), "fog": Color(0.50, 0.53, 0.56), "haze": 900.0, "night": 0.25, "wet": 1.0, "exposure": 1.05},
+	"night": {"sky": "night", "sun": Color(0.60, 0.68, 0.92), "power": 0.28, "elev": 42.0, "amb": 3.6, "tone": Color(0.24, 0.29, 0.42), "fog": Color(0.030, 0.036, 0.052), "haze": 2200.0, "night": 1.0, "wet": 0.0, "exposure": 1.3},
+	"night_rain": {"sky": "night", "sun": Color(0.55, 0.65, 0.95), "power": 0.18, "elev": 42.0, "amb": 3.6, "tone": Color(0.24, 0.29, 0.41), "fog": Color(0.028, 0.033, 0.045), "haze": 900.0, "night": 1.0, "wet": 1.0, "exposure": 1.3},
 }
+## Hour of the day -> look, for the moving clock in Free Drive.
+const HOURS := [[0.0, "night"], [5.0, "night"], [6.3, "sunset"], [8.0, "day"], [16.2, "day"], [18.0, "sunset"], [19.3, "night"], [24.0, "night"]]
+const DAY_SECONDS := 720.0
+const SKY := "shader_type sky; uniform sampler2D a : source_color, filter_linear, repeat_enable; uniform sampler2D b : source_color, filter_linear, repeat_enable; uniform float t = 0.0; uniform float turn = 0.0; void sky() { vec2 c = SKY_COORDS; COLOR = mix(textureLod(a, c, 0.0).rgb, textureLod(b, c, 0.0).rgb, t); }"
 const QUALITY := [
 	{"scale": 0.65, "radius": 230.0, "density": 0.3, "shadow": 0, "msaa": 0, "glow": false, "probe": false, "cars": 0.5},
 	{"scale": 0.8, "radius": 330.0, "density": 0.6, "shadow": 1, "msaa": 0, "glow": true, "probe": false, "cars": 0.75},
@@ -20,27 +24,31 @@ var look := "day"
 var quality := 1
 var env := Environment.new()
 var sun := DirectionalLight3D.new()
-var _sky := PanoramaSkyMaterial.new()
+var clock := -1.0            ## Hour of the day, or -1 while the time stands still.
+var night := 0.0
+var _sky := ShaderMaterial.new()
+var _step := 0.0
 var _rain := MeshInstance3D.new()
-var _rain_sound := AudioStreamPlayer.new()
 
 func _ready() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = Sky.new()
+	_sky.shader = Shader.new()
+	_sky.shader.code = SKY
 	env.sky.sky_material = _sky
 	env.sky.radiance_size = Sky.RADIANCE_SIZE_256
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_white = 5.0
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_agx_contrast = 1.35
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.glow_intensity = 0.7
-	env.glow_bloom = 0.04
+	env.glow_intensity = 0.45
+	env.glow_bloom = 0.02
 	env.glow_hdr_threshold = 1.1
 	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.05
-	env.adjustment_saturation = 1.08
+	env.adjustment_contrast = 1.04
+	env.adjustment_saturation = 1.06
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -56,14 +64,43 @@ func _ready() -> void:
 	_rain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_rain.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(_rain)
-	_rain_sound.stream = Tones.noise()
-	_rain_sound.volume_db = -22.0
-	add_child(_rain_sound)
 
 func set_look(n: String, foggy := false, azimuth := 35.0) -> void:
 	look = n
-	var l: Dictionary = LOOKS[n]
-	_sky.panorama = Mats.tex("sky_" + ("night" if n.begins_with("night") else n))
+	clock = -1.0
+	_blend(n, n, 0.0, foggy, azimuth)
+
+func start_clock(hour: float) -> void:
+	clock = hour
+	_step = 0.0
+	_advance(0.0)
+
+func _process(delta: float) -> void:
+	if clock >= 0.0:
+		_advance(delta)
+
+func _advance(delta: float) -> void:
+	clock = fmod(clock + delta * 24.0 / DAY_SECONDS, 24.0)
+	_step -= delta
+	if _step > 0.0:
+		return
+	_step = 1.5   # Re-lighting the reflections costs time, so the sky moves in small steps.
+	for i in range(1, HOURS.size()):
+		if clock <= HOURS[i][0]:
+			var t := smoothstep(HOURS[i - 1][0], HOURS[i][0], clock)
+			look = HOURS[i - 1][1] if t < 0.5 else HOURS[i][1]
+			_blend(HOURS[i - 1][1], HOURS[i][1], t, false, 35.0)
+			return
+
+func _blend(from: String, to: String, t: float, foggy: bool, azimuth: float) -> void:
+	var a: Dictionary = LOOKS[from]
+	var b: Dictionary = LOOKS[to]
+	var l := {}
+	for k: String in a:
+		l[k] = a[k] if k == "sky" else lerp(a[k], b[k], t)
+	_sky.set_shader_parameter("a", Mats.tex("sky_" + a["sky"]))
+	_sky.set_shader_parameter("b", Mats.tex("sky_" + b["sky"]))
+	_sky.set_shader_parameter("t", t)
 	var az := deg_to_rad(azimuth)
 	env.sky_rotation.y = PI - deg_to_rad(azimuth - 35.0)
 	var el := deg_to_rad(l["elev"])
@@ -75,23 +112,20 @@ func set_look(n: String, foggy := false, azimuth := 35.0) -> void:
 	env.ambient_light_energy = l["amb"]
 	env.fog_light_color = l["fog"]
 	env.fog_sky_affect = 0.7 if foggy else 0.0
-	env.fog_depth_begin = 5.0 if foggy else 60.0
-	env.fog_depth_end = 420.0 if foggy else (1500.0 if l["wet"] > 0.0 else 4200.0)
+	env.fog_depth_begin = 5.0 if foggy else 40.0
+	env.fog_depth_end = 420.0 if foggy else l["haze"]
 	env.fog_depth_curve = 0.8
 	env.fog_density = 1.0
 	env.tonemap_exposure = l["exposure"]
+	night = l["night"]
 	RenderingServer.global_shader_parameter_set("wetness", l["wet"])
-	RenderingServer.global_shader_parameter_set("night", l["night"])
+	RenderingServer.global_shader_parameter_set("night", night)
 	for lamp: Array in [["lamp_street", 0.1, 5.0], ["lamp_white", 0.3, 4.0], ["lamp_red", 0.3, 2.2], ["cabin_light", 0.2, 1.6]]:
-		(Mats.get_mat(lamp[0]) as StandardMaterial3D).emission_energy_multiplier = lerpf(lamp[1], lamp[2], l["night"])
-	_rain.visible = l["wet"] > 0.0
-	if _rain.visible and not _rain_sound.playing:
-		_rain_sound.play()
-	elif not _rain.visible:
-		_rain_sound.stop()
+		(Mats.get_mat(lamp[0]) as StandardMaterial3D).emission_energy_multiplier = lerpf(lamp[1], lamp[2], night)
+	_rain.visible = l["wet"] > 0.5
 
 func is_dark() -> bool:
-	return LOOKS[look]["night"] > 0.2
+	return night > 0.2
 
 func set_quality(q: int, world: BusWorld) -> void:
 	quality = q

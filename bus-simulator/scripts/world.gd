@@ -4,7 +4,7 @@ extends Node3D
 ## added a piece per frame, and freed again once the bus has left them behind.
 
 const DIR := "res://assets/world/"
-const RANGES := {"tuft": 130.0, "bush": 175.0, "person_a": 180.0, "person_b": 180.0, "rail": 330.0, "boulder": 220.0, "lamp": 420.0, "pool": 420.0, "busstop": 420.0}
+const RANGES := {"tuft": 130.0, "bush": 175.0, "person_a": 180.0, "person_b": 180.0, "rail": 330.0, "boulder": 220.0, "lamp": 420.0, "pool": 420.0, "pothole": 150.0, "busstop": 420.0}
 const SOLID := {"lamp": Vector3(0.3, 6, 0.3), "rail": Vector3(0.25, 2, 4), "busstop": Vector3(10.4, 3, 2.8),
 	"tree_broad_a": Vector3(0.7, 5, 0.7), "tree_broad_b": Vector3(0.6, 5, 0.6), "tree_pine_a": Vector3(0.8, 6, 0.8), "tree_pine_b": Vector3(0.6, 6, 0.6), "tree_palm": Vector3(0.6, 6, 0.6), "boulder": Vector3(1.6, 1.6, 1.6)}
 
@@ -30,6 +30,8 @@ var places: Dictionary = {}
 var protos: Array = []
 var radius := 420.0
 var density := 1.0
+var wet := 0.0               # 0 dry, 1 raining
+var potholes := {}           # 8 m cell -> [[x, z, radius, depth], ...]
 var chunks := {}
 var _cells := {}
 var _out := {}
@@ -51,6 +53,14 @@ func _init() -> void:
 	kinds = raw.slice(grid * grid * 4)
 	for p: Dictionary in data["places"]:
 		places[p["name"]] = p
+	for p: Array in data.get("potholes", []):
+		for dx in [-1, 1]:
+			for dz in [-1, 1]:
+				var c := Vector2i(floori((p[0] + dx * p[2]) / 8.0), floori((p[1] + dz * p[2]) / 8.0))
+				if not potholes.has(c):
+					potholes[c] = []
+				if not potholes[c].has(p):
+					potholes[c].append(p)
 	for i in (data["edges"] as Array).size():
 		var e: Dictionary = data["edges"][i]
 		var c: Dictionary = data["classes"][e["kind"]]
@@ -80,7 +90,8 @@ func _ready() -> void:
 	if Mats.loaded_map == null:
 		Mats.loaded_map = ImageTexture.create_from_image(_loaded)
 	for n: String in protos:
-		Mats.mesh(n)
+		if n != "pothole":
+			Mats.mesh(n)
 	_build_far()
 
 func _exit_tree() -> void:
@@ -117,6 +128,15 @@ func surface(x: float, z: float) -> float:
 	if d < e["half"] + e["walk"]:
 		return road_height(x, z) + 0.16
 	return maxf(ground(x, z), road_height(x, z) - 0.28 if d < e["half"] + 3.0 else -99.0)
+
+## Surface with potholes: what a single tyre feels.
+func wheel_height(x: float, z: float) -> float:
+	var y := surface(x, z)
+	for p: Array in potholes.get(Vector2i(floori(x / 8.0), floori(z / 8.0)), []):
+		var d: float = Vector2(x - p[0], z - p[1]).length() / p[2]
+		if d < 1.0:
+			y -= p[3] * (1.0 - d * d)
+	return y
 
 # --- Road network ----------------------------------------------------------
 
@@ -440,12 +460,12 @@ func _attach(ch: Chunk, part: Array) -> void:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
-	mm.mesh = _pool_mesh() if nm == "pool" else Mats.mesh(nm)
+	mm.mesh = _decal(nm, Vector2(17, 13) if nm == "pool" else Vector2(2.5, 2.5)) if nm in ["pool", "pothole"] else Mats.mesh(nm)
 	mm.instance_count = buf.size() / 16
 	mm.buffer = buf
 	var node := MultiMeshInstance3D.new()
 	node.multimesh = mm
-	if nm in ["pool", "tuft", "rail", "person_a", "person_b", "boulder"]:
+	if nm in ["pool", "pothole", "tuft", "rail", "person_a", "person_b", "boulder"]:
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if RANGES.has(nm):
 		node.visibility_range_end = RANGES[nm]
@@ -453,13 +473,14 @@ func _attach(ch: Chunk, part: Array) -> void:
 		node.extra_cull_margin = 8.0
 	ch.root.add_child(node)
 
-func _pool_mesh() -> Mesh:
-	if not Mats._meshes.has("pool"):
+## Flat ground decal: lamp glow or pothole.
+func _decal(nm: String, extent: Vector2) -> Mesh:
+	if not Mats._meshes.has(nm):
 		var q := PlaneMesh.new()
-		q.size = Vector2(17, 13)
-		q.material = Mats.get_mat("pool")
-		Mats._meshes["pool"] = q
-	return Mats._meshes["pool"]
+		q.size = extent
+		q.material = Mats.get_mat(nm)
+		Mats._meshes[nm] = q
+	return Mats._meshes[nm]
 
 func _solidify(ch: Chunk) -> void:
 	ch.body = PhysicsServer3D.body_create()

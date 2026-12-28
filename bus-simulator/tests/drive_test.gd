@@ -1,6 +1,6 @@
 extends Node
 ## Plays the real game through its touch input. Run:
-##   godot --headless --fixed-fps 60 --path . res://tests/drive_test.tscn -- <mission index | ui | stream>
+##   godot --headless --fixed-fps 60 --path . res://tests/drive_test.tscn -- <mission index | ui | stream | physics>
 
 var game: Game
 var held := {}
@@ -20,6 +20,8 @@ func _ready() -> void:
 	var arg := OS.get_cmdline_user_args()[0]
 	if arg == "ui":
 		await _ui_checks()
+	elif arg == "physics":
+		await _physics_checks()
 	elif arg == "stream":
 		await _streaming()
 	else:
@@ -121,6 +123,84 @@ func _ui_checks() -> void:
 	game.choose_bus("torque")
 	check(game.coins == 200 and game.can_drive(game.missions[1]), "buying the coach unlocks it")
 	check(game._load(Game.SAVE_PATH).get("selected") == "torque", "progress saved")
+
+## Numbers a real 13 t coach should roughly match, plus the sound layers that must follow them.
+func _physics_checks() -> void:
+	await game.start_free()
+	game.set_physics_process(false)
+	game.traffic.set_physics_process(false)
+	for car in game.traffic.cars:
+		game.traffic._park(car)
+	var b := game.bus
+	var best := {}
+	for e in game.world.edges.size():   # The longest level straight.
+		var ed: Dictionary = game.world.edges[e]
+		if best.is_empty() or ed["len"] > game.world.edges[best["e"]]["len"]:
+			if ed["kind"] == "highway":
+				best = {"e": e}
+	b.place(game.world.lane_xform(best["e"], 30.0, 1))
+	game.world.stream_now(b.global_position)
+	b._touch["accelerate"] = true
+	var t40 := 0.0
+	var gears := {}
+	var loud := 0
+	for i in 60 * 40:
+		await get_tree().physics_frame
+		gears[b.train.gear] = true
+		if b.current_speed_kmh < 40.0:
+			t40 += 1.0 / 60.0
+		else:
+			break
+	check(t40 > 7.0 and t40 < 22.0, "0-40 km/h takes %.1f s" % t40)
+	check(gears.size() >= 3, "gearbox works through its gears %s" % [gears.keys()])
+	for p in b.audio._on + b.audio._off:
+		loud += int(p != null and p.playing)
+	check(loud > 0 and loud < 5, "engine blends neighbouring loops only (%d)" % loud)
+	b._touch["accelerate"] = false
+	b.place(game.world.lane_xform(best["e"], 30.0, 1))
+	b.current_speed_kmh = 45.0
+	b.train.gear = 4
+	var v := b.current_speed_kmh
+	var trace := []
+	for i in 120:
+		await get_tree().physics_frame
+		if i % 20 == 0:
+			trace.append("%.1f/g%d/%dcol" % [b.current_speed_kmh, b.train.gear, b.get_slide_collision_count()])
+	print("coast ", trace)
+	check(v - b.current_speed_kmh > 0.8 and v - b.current_speed_kmh < 14.0, "coasting in gear slows gently (%.1f km/h in 2 s)" % (v - b.current_speed_kmh))
+	var stops := []
+	for wet: float in [0.0, 1.0]:
+		game.world.wet = wet
+		b.place(game.world.lane_xform(best["e"], 30.0, 1))
+		b.current_speed_kmh = 50.0
+		b.train.gear = 4
+		var from := b.global_position
+		b._touch["brake"] = true
+		var dip := 0.0
+		while b.current_speed_kmh > 0.5:
+			await get_tree().physics_frame
+			dip = minf(dip, b._spring.y)
+		b._touch["brake"] = false
+		stops.append(b.global_position.distance_to(from))
+		check(dip < -0.01, "nose dives under braking (%.3f rad)" % dip)
+	check(stops[0] > 15.0 and stops[0] < 30.0 and stops[1] > stops[0] + 0.5, "50 km/h stops in %.1f m dry, %.1f m wet" % stops)
+	b._touch["accelerate"] = true
+	b.set_door(true)
+	for i in 100:
+		await get_tree().physics_frame
+	check(absf(b.current_speed_kmh) < 0.1 and b.door == 1.0, "bus stays put while the door is open")
+	b._touch["accelerate"] = false
+	b.set_door(false)
+	b.set_signal(1)
+	await get_tree().physics_frame
+	check(b.signal_lit, "indicator lights")
+	check(game.world.potholes.size() > 100, "potholes loaded")
+	# The moving clock reaches night and back.
+	var seen := {}
+	for h in 24:
+		game.sky.start_clock(h)
+		seen[game.sky.is_dark()] = true
+	check(seen.size() == 2, "day and night both happen")
 
 ## Jumps across the whole map: only what is near may stay loaded, and coming back must rebuild it.
 func _streaming() -> void:

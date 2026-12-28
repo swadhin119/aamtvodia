@@ -2,25 +2,41 @@ class_name BusController
 extends CharacterBody3D
 ## Player coach. The nose points along -Z. Collisions move the root in the horizontal plane;
 ## height, pitch and roll come from the ground under each axle through a spring model.
+## Forces are real: engine torque through the gearbox, drag, slope, air brakes and tyre grip.
 
 signal crashed(impact: float)
+signal sounded(what: String, strength: float)  ## One-off mechanical events, for BusAudio.
 
 const WHEELBASE := 6.4
 const AXLES := [-3.4, 2.95, 4.2]
 const MAX_STEER := deg_to_rad(40.0)
-const GEAR_TOP := [14.0, 28.0, 42.0, 58.0, 78.0, 999.0]
+const GRAVITY := 9.81
 const EYE := Vector3(0.62, 2.16, -4.33)
 
 @export var max_speed_kmh: float = 80.0
-@export var acceleration: float = 2.6
-@export var braking: float = 7.0
+@export var empty_mass: float = 12800.0
+@export var braking: float = 6.2       ## Full-pedal deceleration on dry asphalt, m/s².
 @export var reverse_speed_kmh: float = 18.0
 
 var world: BusWorld
 var current_speed_kmh := 0.0
 var steer_angle := 0.0
 var gear := "N"
-var rpm := 0.0
+var rpm := 0.0                 # 0 at idle, 1 at the governor
+var train := Powertrain.new()
+var throttle := 0.0
+var brake_air := 0.0           # Pressure in the brake chambers, 0..1
+var air := 1.0                 # Pressure in the tanks, 0..1
+var grip := 0.75
+var ground_kind := 0           # 0 asphalt, 1 paving, 2 loose
+var slip := 0.0                # How far the tyres are past their grip, 0..1
+var jolt := 0.0                # Vertical shake right now, for camera and sounds
+var signal_side := 0           # -1 left, 1 right, 2 hazards
+var signal_lit := false
+var door := 0.0
+var door_open := false
+var wipers := false
+var riders := 0
 var headlights := false
 var inside := false
 var nav: SubViewport
@@ -38,34 +54,41 @@ var _beam: MeshInstance3D
 var _riders: MultiMeshInstance3D
 var _board: Label3D
 var _probe: ReflectionProbe
-var _engine: AudioStreamPlayer
-var _horn: AudioStreamPlayer
-var _tyres: AudioStreamPlayer
+var audio: BusAudio
 var _hit_cooldown := 0.0
 var _brake_glow := 0.0
 var _spring := Vector3.ZERO      # heave, pitch, roll
 var _spring_v := Vector3.ZERO
 var _last_v := 0.0
 var _smooth_y := 0.0
+var _heave_ref := 0.0
+var _hold := 0.0
+var _signal_t := 0.0
+var _turned := false
+var _wiper_t := 0.0
+var _leaf: Array[MeshInstance3D] = []
+var _wiper_arms: Array[Node3D] = []
+var _was_braking := false
 
 func setup(p_world: BusWorld, spec: Dictionary) -> void:
 	world = p_world
 	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
 	max_speed_kmh = spec["max_speed_kmh"]
-	acceleration = spec["acceleration"]
+	train.peak_torque = spec.get("torque_nm", 1050.0)
+	empty_mass = spec.get("mass", 12800.0)
 	_build()
 	paint(Color(spec["color"]), Color(spec["accent"]), spec.get("metallic", 0.6))
-	_engine = _player(Tones.engine(), -14.0)
-	_horn = _player(Tones.horn(), -8.0)
-	_tyres = _player(Tones.noise(), -60.0)
+	audio = BusAudio.new()
+	add_child(audio)
+	audio.setup(self)
 
 func start_engine() -> void:
-	_engine.play()
-	_tyres.play()
+	train.running = true
+	audio.start()
 
 func stop_engine() -> void:
-	_engine.stop()
-	_tyres.stop()
+	train.running = false
+	audio.stop()
 
 func paint(color: Color, accent: Color, metallic: float) -> void:
 	for m in _paint:
@@ -75,23 +98,23 @@ func paint(color: Color, accent: Color, metallic: float) -> void:
 
 func set_touch_action(action: String, pressed: bool) -> void:
 	if action == "horn":
-		if pressed:
-			_horn.play()
-		else:
-			_horn.stop()
+		audio.horn(pressed)
 	elif _touch.has(action):
 		_touch[action] = pressed
 
 func release_all() -> void:
 	for k: String in _touch:
 		_touch[k] = false
-	_horn.stop()
+	audio.horn(false)
 
 func place(xform: Transform3D) -> void:
 	global_transform = xform
 	velocity = Vector3.ZERO
 	current_speed_kmh = 0.0
 	steer_angle = 0.0
+	throttle = 0.0
+	brake_air = 0.0
+	train.reset()
 	_last_v = 0.0
 	_spring = Vector3.ZERO
 	_spring_v = Vector3.ZERO
@@ -126,7 +149,21 @@ func set_probe(on: bool) -> void:
 		_probe.ambient_color = env.ambient_light_color
 		_probe.ambient_color_energy = env.ambient_light_energy * 0.6
 
+func set_signal(side: int) -> void:
+	signal_side = 0 if signal_side == side else side
+	_signal_t = 0.0
+	_turned = false
+
+func set_door(open: bool) -> void:
+	if open != door_open:
+		door_open = open
+		sounded.emit("door_open" if open else "door_close", 1.0)
+
+func mass() -> float:
+	return empty_mass + riders * 68.0
+
 func set_riders(n: int) -> void:
+	riders = n
 	_riders.multimesh.visible_instance_count = clampi(n, 0, _riders.multimesh.instance_count)
 
 func set_board(text: String) -> void:
@@ -139,37 +176,79 @@ func _physics_process(delta: float) -> void:
 	var gas := _held("accelerate", KEY_W, KEY_UP)
 	var brake := _held("brake", KEY_S, KEY_DOWN)
 	var steer := float(_held("steer_right", KEY_D, KEY_RIGHT)) - float(_held("steer_left", KEY_A, KEY_LEFT))
-	var k := delta * 3.6
-	if brake and current_speed_kmh > 0.0:
-		current_speed_kmh = move_toward(current_speed_kmh, 0.0, braking * k)
-	elif gas and current_speed_kmh < 0.0:
-		current_speed_kmh = move_toward(current_speed_kmh, 0.0, braking * k)
-	elif gas:
-		# Pull fades towards top speed, so the bus feels heavy.
-		var pull := lerpf(1.0, 0.25, clampf(current_speed_kmh / max_speed_kmh, 0.0, 1.0))
-		current_speed_kmh = move_toward(current_speed_kmh, max_speed_kmh, acceleration * pull * k)
-	elif brake:
-		current_speed_kmh = move_toward(current_speed_kmh, -reverse_speed_kmh, acceleration * 0.6 * k)
-	else:
-		current_speed_kmh = move_toward(current_speed_kmh, 0.0, 0.8 * k)
-
 	var v := current_speed_kmh / 3.6
-	# Limit steering with speed so sideways grip stays near 4 m/s².
-	var limit := minf(MAX_STEER, atan(WHEELBASE * 4.0 / maxf(v * v, 0.01)))
-	steer_angle = move_toward(steer_angle, steer * limit, delta * (0.9 if steer != 0.0 else 1.5))
+	var m := mass()
+	_read_ground()
+	# Standing still, a held brake pedal selects reverse after a moment.
+	_hold = _hold + delta if brake and not gas and absf(v) < 0.05 else 0.0
+	var reverse := v < -0.05 or _hold > 0.45
+	if gas and v > -0.05:
+		reverse = false
+	var pedal := brake if v > 0.05 else (gas if v < -0.05 else false)
+	var push := brake if reverse else gas
+	if door > 0.02:   # The interlock keeps a bus with an open door where it is.
+		push = false
+		pedal = true
+	throttle = move_toward(throttle, float(push), delta * (1.7 if push else 4.5))
+	if v > max_speed_kmh / 3.6 - 1.0 or v < -reverse_speed_kmh / 3.6 + 0.6:
+		throttle = minf(throttle, 0.35 if absf(v) < (max_speed_kmh if v > 0.0 else reverse_speed_kmh) / 3.6 else 0.0)
+	# Air needs time to fill the chambers and to leave them again.
+	if pedal and not _was_braking:
+		sounded.emit("brake_apply", 1.0)
+	elif not pedal and _was_braking and brake_air > 0.2:
+		sounded.emit("brake_release", brake_air)
+	_was_braking = pedal
+	brake_air = move_toward(brake_air, float(pedal), delta * (2.8 if pedal else 4.5))
+	if pedal and brake_air < 1.0:
+		air = maxf(0.62, air - delta * 0.10)
+	elif air < 1.0:
+		air = minf(1.0, air + delta * 0.022)
+		if air >= 1.0:
+			sounded.emit("air_purge", 1.0)
+
+	var fwd := -global_transform.basis.z
+	var up_hill := (world.surface(global_position.x + fwd.x * 3.4, global_position.z + fwd.z * 3.4) - world.surface(global_position.x - fwd.x * 3.5, global_position.z - fwd.z * 3.5)) / 6.9
+	var drive := train.step(delta, v, throttle, reverse)
+	# The driven axles carry about 60 % of the weight; more torque than they can hold spins the wheels.
+	var bite := grip * m * GRAVITY * 0.6
+	slip = clampf((absf(drive) - bite) / bite, 0.0, 1.0)
+	drive = clampf(drive, -bite, bite)
+	var rolling: float = [0.009, 0.013, 0.075][ground_kind] * m * GRAVITY
+	var resist := rolling + 0.5 * 1.2 * 0.62 * 8.2 * v * v
+	var force := drive - m * GRAVITY * clampf(up_hill, -0.4, 0.4)
+	if absf(v) > 0.05:
+		force -= signf(v) * resist
+	elif absf(force) < resist or throttle < 0.05:
+		force = 0.0    # Hill holder
+		v = 0.0
+	v += force / m * delta
+	v = move_toward(v, 0.0, minf(brake_air * braking, grip * GRAVITY * 0.95) * delta)
+	if signf(v) != signf(current_speed_kmh) and pedal:
+		v = 0.0
+
+	# The wheel turns quickly when parking and gently at speed. Past the grip limit the nose runs wide.
+	var limit := minf(MAX_STEER, atan(WHEELBASE * minf(4.0, grip * 5.4) / maxf(v * v, 0.01)))
+	var rate := lerpf(0.9, 0.42, clampf(absf(v) / 24.0, 0.0, 1.0))
+	steer_angle = move_toward(steer_angle, steer * limit, delta * (rate if steer != 0.0 else rate * 1.5))
 	steer_angle = clampf(steer_angle, -limit, limit)
 	var yaw := v / WHEELBASE * tan(steer_angle)
+	var side := absf(v * yaw)
+	var hold := grip * GRAVITY * (0.78 if brake_air < 0.5 else 0.62)
+	if side > hold:
+		yaw *= hold / side
+		slip = maxf(slip, clampf((side - hold) / 2.0, 0.0, 1.0))
+	if brake_air > 0.9 and v > 6.0 and grip < 0.6:
+		slip = maxf(slip, 0.4)
 	# Turn about the rear axle, as a real bus does.
 	var rear := global_transform * Vector3(0, 0, AXLES[1])
 	rotate_y(-yaw * delta)
 	global_position += (rear - global_transform * Vector3(0, 0, AXLES[1])) * Vector3(1, 0, 1)
 
-	var fwd := -global_transform.basis.z
-	# Open ground drags, and steep slopes stop the bus.
+	fwd = -global_transform.basis.z
+	# Steep banks stop the bus.
 	var ahead := world.surface(global_position.x + fwd.x * signf(v) * 7.0, global_position.z + fwd.z * signf(v) * 7.0)
-	var climb := (ahead - _smooth_y) / 7.0
-	if climb > 0.35:
-		current_speed_kmh = move_toward(current_speed_kmh, 0.0, 14.0 * k)
+	if (ahead - _smooth_y) / 7.0 > 0.35:
+		v = move_toward(v, 0.0, 14.0 * delta)
 	velocity = fwd * v
 	var wanted := velocity
 	move_and_slide()
@@ -179,66 +258,111 @@ func _physics_process(delta: float) -> void:
 		var impact := -wanted.dot(n)
 		if absf(n.y) > 0.5 or impact <= 0.0:
 			continue
-		current_speed_kmh = move_toward(current_speed_kmh, 0.0, impact * 3.6)
+		v = move_toward(v, 0.0, impact)
 		_spring_v.y += impact * 0.02
 		if impact > 2.0 and _hit_cooldown <= 0.0:
 			_hit_cooldown = 1.5
+			sounded.emit("crash", clampf(impact / 10.0, 0.3, 1.0))
 			crashed.emit(impact)
-	_suspend(delta, (v - _last_v) / delta, v * yaw)
+	current_speed_kmh = v * 3.6
+	_suspend(delta, clampf((v - _last_v) / delta, -12.0, 6.0), v * yaw)
 	_last_v = v
-	_update_visuals(delta, v, gas, brake)
+	_update_signals(delta, steer)
+	_update_visuals(delta, v)
+
+func _read_ground() -> void:
+	var h := world.nearest(Vector2(global_position.x, global_position.z))
+	ground_kind = 2
+	if not h.is_empty():
+		var e: Dictionary = world.edges[h["edge"]]
+		if h["dist"] < e["half"] + 0.3:
+			ground_kind = 0
+		elif h["dist"] < e["half"] + e["walk"]:
+			ground_kind = 1
+	grip = [0.75, 0.68, 0.45][ground_kind] - world.wet * 0.2
+
+func _update_signals(delta: float, steer: float) -> void:
+	if signal_side == 0:
+		signal_lit = false
+		return
+	var was := signal_lit
+	signal_lit = fmod(_signal_t, 0.72) < 0.38
+	_signal_t += delta
+	if signal_lit != was:
+		sounded.emit("indicator_on" if signal_lit else "indicator_off", 1.0)
+	# Cancels itself once the turn is finished, like the stalk in a real bus.
+	if signal_side != 2:
+		if steer_angle * signal_side > 0.12:
+			_turned = true
+		elif _turned and absf(steer_angle) < 0.04 and steer == 0.0:
+			signal_side = 0
 
 func _suspend(delta: float, accel: float, lateral: float) -> void:
 	var o := global_position
 	var right := global_basis.x
 	var back := global_basis.z
-	var f := world.surface(o.x + back.x * AXLES[0], o.z + back.z * AXLES[0])
-	var r := world.surface(o.x + back.x * 3.5, o.z + back.z * 3.5)
-	var a := world.surface(o.x - right.x * 1.1, o.z - right.z * 1.1)
-	var b := world.surface(o.x + right.x * 1.1, o.z + right.z * 1.1)
-	_smooth_y = lerpf(_smooth_y, (f + r) * 0.5, 1.0 - exp(-14.0 * delta))
+	var f := world.wheel_height(o.x + back.x * AXLES[0], o.z + back.z * AXLES[0])
+	var r := world.wheel_height(o.x + back.x * 3.5, o.z + back.z * 3.5)
+	var a := world.wheel_height(o.x - right.x * 1.1, o.z - right.z * 1.1)
+	var b := world.wheel_height(o.x + right.x * 1.1, o.z + right.z * 1.1)
+	var level := (f + r) * 0.5
+	_smooth_y = lerpf(_smooth_y, level, 1.0 - exp(-14.0 * delta))
 	global_position.y = _smooth_y
-	var bump := (sin(o.x * 1.7) + sin(o.z * 2.3)) * 0.0015 * minf(absf(_last_v), 15.0)
-	var want := Vector3(bump * 0.4, atan((f - r) / 6.9) + clampf(accel, -8.0, 4.0) * 0.0042, atan((b - a) / 2.2) + clampf(lateral, -4.0, 4.0) * 0.010)
-	_spring_v += ((want - _spring) * 90.0 - _spring_v * 9.5) * delta
+	# Air springs: about 1.3 Hz in heave and pitch, slower in roll, firmer in rebound than in compression.
+	var v := absf(_last_v)
+	var rough: float = [0.0011, 0.0022, 0.010][ground_kind] * minf(v, 16.0) / 8.0
+	var bump := (sin(o.x * 1.7 + o.z * 0.6) + sin(o.z * 2.3 - o.x * 0.4) + 0.6 * sin((o.x + o.z) * 5.1)) * rough
+	var heavy := 12800.0 / mass()
+	var want := Vector3(bump - riders * 0.0007, atan((f - r) / 6.9) + clampf(accel, -8.0, 4.0) * 0.0050, atan((b - a) / 2.2) + clampf(lateral, -5.0, 5.0) * 0.0115 + bump * 0.35)
+	var stiff := Vector3(92.0, 74.0, 46.0) * heavy
+	var damp := Vector3(8.0, 6.2, 5.0)
+	for i in 3:
+		var rebound := 1.35 if (_spring_v[i] > 0.0) == (want[i] > _spring[i]) else 1.0
+		_spring_v[i] += ((want[i] - _spring[i]) * stiff[i] - _spring_v[i] * damp[i] * rebound) * delta
 	_spring += _spring_v * delta
+	var shake := absf(level - _heave_ref) / maxf(delta, 0.001)
+	_heave_ref = level
+	jolt = lerpf(jolt, clampf(shake * 0.5 + rough * v * 3.0, 0.0, 1.0), 0.25)
+	if shake > 1.6 and v > 2.5 and _hit_cooldown <= 0.0:
+		_hit_cooldown = 0.35
+		sounded.emit("thump", clampf(shake * 0.25, 0.3, 1.0))
 	_body.position.y = _spring.x
 	_body.rotation = Vector3(_spring.y, 0, _spring.z)
 	for w: Array in _wheels:
 		var p: Vector3 = o + right * w[2] + back * w[3]
-		w[0].position.y = lerpf(w[0].position.y, world.surface(p.x, p.z) - _smooth_y + 0.5, 1.0 - exp(-30.0 * delta))
+		w[0].position.y = lerpf(w[0].position.y, clampf(world.wheel_height(p.x, p.z) - _smooth_y, -0.16, 0.16) + 0.5, 1.0 - exp(-30.0 * delta))
 
-func _update_visuals(delta: float, v: float, gas: bool, brake: bool) -> void:
+func _update_visuals(delta: float, v: float) -> void:
 	for w: Array in _wheels:
 		w[1].rotate_object_local(Vector3.RIGHT, -v * delta / 0.5)
 		if w[4]:
 			w[0].rotation.y = -steer_angle
 	_steering.rotation = Vector3(-0.72, 0, 0)
 	_steering.rotate_object_local(Vector3.BACK, -steer_angle * 7.0)
-	_brake_glow = move_toward(_brake_glow, 1.0 if brake and v >= -0.1 else 0.0, delta * 8.0)
-	_paint[0].set_shader_parameter("brake", _brake_glow)
+	_brake_glow = move_toward(_brake_glow, 1.0 if _was_braking and v >= -0.1 else 0.0, delta * 8.0)
+	var blink := Vector2(float(signal_lit and signal_side in [-1, 2]), float(signal_lit and signal_side in [1, 2]))
+	for i in [0, 3]:
+		_paint[i].set_shader_parameter("brake", _brake_glow)
+		_paint[i].set_shader_parameter("blink", blink)
+	var was := door
+	door = move_toward(door, float(door_open), delta / 1.5)
+	if door != was:
+		for p in _paint:
+			p.set_shader_parameter("door", door)
+		for l in _leaf:
+			l.visible = door > 0.001
+	if wipers or _wiper_t > 0.0:
+		_wiper_t += delta
+		if _wiper_t >= 1.5:
+			_wiper_t = fmod(_wiper_t, 1.5) if wipers else 0.0
+		for i in _wiper_arms.size():
+			_wiper_arms[i].rotation.z = _wiper_arms[i].get_meta("sweep") * (0.5 - 0.5 * cos(_wiper_t / 1.5 * TAU))
 	var speed := absf(current_speed_kmh)
-	if current_speed_kmh < -0.5:
-		gear = "R"
-		rpm = 0.3 + 0.5 * speed / reverse_speed_kmh
-	elif speed < 0.5:
-		gear = "N"
-		rpm = 0.45 if gas else 0.0
-	else:
-		var low := 0.0
-		for i in GEAR_TOP.size():
-			var top: float = GEAR_TOP[i] if i < 5 else maxf(max_speed_kmh, 79.0)
-			if speed <= top or i == 5:
-				gear = str(i + 1)
-				rpm = 0.3 + 0.7 * clampf((speed - low) / (top - low), 0.0, 1.0)
-				break
-			low = top - 6.0
-	var ease := minf(1.0, delta * 6.0)
+	rpm = clampf((train.rpm - Powertrain.IDLE) / (Powertrain.GOVERNED - Powertrain.IDLE), 0.0, 1.0)
+	gear = "R" if train.gear < 0 and speed > 0.3 else "N" if speed < 0.3 and throttle < 0.05 else str(maxi(train.gear, 1))
+	var ease := minf(1.0, delta * 9.0)
 	_needles[0].rotation.z = lerpf(_needles[0].rotation.z, deg_to_rad(135.0 - 270.0 * clampf(speed / 120.0, 0.0, 1.0)), ease)
-	_needles[1].rotation.z = lerpf(_needles[1].rotation.z, deg_to_rad(135.0 - 270.0 * (0.2 + rpm * 0.55)), ease)
-	_engine.pitch_scale = lerpf(_engine.pitch_scale, 0.7 + rpm * 1.15, ease)
-	_engine.volume_db = lerpf(_engine.volume_db, (-9.0 if gas else -15.0) - (4.0 if inside else 0.0), ease)
-	_tyres.volume_db = lerpf(-50.0, -24.0, clampf(speed / 70.0, 0.0, 1.0))
+	_needles[1].rotation.z = lerpf(_needles[1].rotation.z, deg_to_rad(135.0 - 270.0 * clampf((train.rpm if train.running else 0.0) / 3000.0, 0.0, 1.0)), ease)
 	if _probe.visible and Engine.get_physics_frames() % 30 == 0:
 		_probe.position.y = 4.8 + 0.01 * (Engine.get_physics_frames() / 30 % 2)  # A nudge re-captures it.
 
@@ -274,6 +398,20 @@ func _build() -> void:
 		var extra := _mesh(shell.mesh, _body)
 		extra.material_override = _paint[i]
 		extra.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# The door leaf is the same shell with only the door area drawn, pushed out and forward.
+	for i in [0, 2]:
+		var m: ShaderMaterial = _paint[i].duplicate()
+		m.set_shader_parameter("leaf", true)
+		_paint.append(m)
+		var leaf := _mesh(shell.mesh, _body)
+		leaf.material_override = m
+		leaf.visible = false
+		_leaf.append(leaf)
+	for w: Array in [["wiper_l", -1.02], ["wiper_r", 0.04]]:
+		var arm: Node3D = hull.find_child(w[0], true, false)
+		if arm:
+			arm.set_meta("sweep", 1.45)
+			_wiper_arms.append(arm)
 	var cabin := _model("bus_cabin")
 	_body.add_child(cabin)
 	_cockpit = Node3D.new()
@@ -407,10 +545,3 @@ func attach_nav(vp: SubViewport) -> void:
 		for i in mi.mesh.get_surface_count():
 			if mi.mesh.surface_get_material(i).resource_name == "screen_nav":
 				mi.set_surface_override_material(i, m)
-
-func _player(stream: AudioStream, db: float) -> AudioStreamPlayer:
-	var p := AudioStreamPlayer.new()
-	p.stream = stream
-	p.volume_db = db
-	add_child(p)
-	return p
