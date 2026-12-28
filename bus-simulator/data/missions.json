@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "missions": [
+    {
+      "id": "IN-BBSR-PURI-001",
+      "name": "Temple City Passenger Run",
+      "region": "India",
+      "start": "Bhubaneswar Bus Terminal",
+      "destination": "Puri Bus Stand",
+      "passengers": 24,
+      "time_limit_minutes": 35,
+      "reward": 1200,
+      "difficulty": "Easy",
+      "weather": "Clear",
+      "traffic": "Normal",
+      "required_bus": "Any Coach",
+      "enabled": true
+    },
+    {
+      "id": "EU-ALP-001",
+      "name": "Alpine Scenic Coach Route",
+      "region": "International",
+      "start": "Mountain Depot",
+      "destination": "Alpine Village",
+      "passengers": 18,
+      "time_limit_minutes": 45,
+      "reward": 2200,
+      "difficulty": "Hard",
+      "weather": "Fog",
+      "traffic": "Light",
+      "required_bus": "High Torque Coach",
+      "enabled": true
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+.godot/
+build/
+*.keystore
+*.uid
+*.import
+android/

@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "buses": [
+    {"id": "city", "name": "City Coach", "price": 0, "color": "d8291f", "accent": "ffd34d", "max_speed_kmh": 80, "acceleration": 2.6},
+    {"id": "torque", "name": "High Torque Coach", "price": 1000, "color": "1767b8", "accent": "f4f6f8", "max_speed_kmh": 100, "acceleration": 3.8}
+  ]
+}
