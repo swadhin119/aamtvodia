@@ -96,13 +96,16 @@ if what == "cockpit":
     def curl(x): return .16 * math.exp(-((x - 1.12) / .16) ** 2) + .13 * math.exp(-((x - .1) / .16) ** 2) - (.10 if x < -.1 else .10 * max(0, (.1 - x) / .2))
     pr = [(-5.98, 1.18), (-5.93, 1.40), (-5.74, 1.475), (-5.48, 1.50), (-5.32, 1.51), (-5.265, 1.49), (-5.245, 1.45), (-5.20, 1.30), (-5.19, 1.25), (-5.24, 1.20), (-5.36, 1.10), (-5.42, .80)]
     xs = np.linspace(-1.17, 1.17, 40); lo = lambda x: .06 * (1 / (1 + math.exp((x + .05) * 14)))
-    k.grid([[(x, y - lo(x) * (y > 1.2), z + curl(x) * min(1, max(0, (z + 5.95) / .45))) for x in xs] for z, y in pr], lambda i, j: "dash" if i < 8 else "dash_light", (lambda i, j: (xs[j] * 2, i * .2)), flip=True)
+    k.grid([[(x, y - lo(x) * (y > 1.2), z + curl(x) * min(1, max(0, (z + 5.95) / .45))) for x in xs] for z, y in pr], lambda i, j: "dash_soft" if i < 6 else "wood_trim" if i == 7 else "dash_low", (lambda i, j: (xs[j] * 2, i * .2)), flip=True)
     # Instrument binnacle.
     P = []
     for z, r in ((-5.44, .9), (-5.36, 1.0), (-5.20, 1.0), (-5.185, .97), (-5.20, .94), (-5.27, .93)):
-        P.append([(DX + .27 * r * math.cos(a) * (1.02 if abs(math.cos(a)) > .7 else 1), 1.47 + .155 * r * math.sin(a), z - .05 * math.sin(a)) for a in np.linspace(-.12, pi + .12, 22)])
-    k.grid(P, "dash")
-    k.x = T((DX, 1.525, -5.262), (-.42, 0, 0)); k.poly([(-.24, -.12, 0), (.24, -.12, 0), (.24, .12, 0), (-.24, .12, 0)], "gauges", [(0, 0), (1, 0), (1, 1), (0, 1)]); k.x = Matrix.Identity(4)
+        P.append([(DX + .285 * r * math.cos(a) * (1.02 if abs(math.cos(a)) > .7 else 1), 1.455 + .215 * r * max(-.3, math.sin(a)) ** 1.0, z - .05 * math.sin(a)) for a in np.linspace(-.12, pi + .12, 22)])
+    k.grid(P, "dash_soft")
+    k.x = T((DX, 1.525, -5.262), (-.42, 0, 0)); k.poly([(-.24, -.12, 0), (.24, -.12, 0), (.24, .12, 0), (-.24, .12, 0)], "gauges", [(0, 0), (1, 0), (1, 1), (0, 1)])
+    for e in (-1, 1): k.lathe([(.1015, .001), (.1035, .013), (.108, .012), (.110, .0)], "chrome", 36, "z", (e * .1322, -.0028, 0))   # bezels
+    k.box((0, .128, .010), (.50, .016, .03), "dash_soft", bevel=.005); k.box((0, -.126, .010), (.50, .012, .03), "dash_soft", bevel=.005); [k.box((e * .247, 0, .010), (.014, .25, .03), "dash_soft", bevel=.005) for e in (-1, 1)]
+    k.x = Matrix.Identity(4)
     # Switch banks either side of the wheel, vents, big red buttons.
     def bank(x, y, z, cols, rows, ry=0):
         k.x = T((x, y, z), (-.32, ry, 0)); k.box((0, 0, 0), (cols * .036 + .02, rows * .05 + .016, .012), "black", bevel=.004)
@@ -123,18 +126,25 @@ if what == "cockpit":
     k.tube([(-.28, .86, -4.8), (-.28, 1.15, -4.84)], .035, "black")
     k.tube([(-.52, .8, -4.7), (-.52, 1.35, -4.7), (-.58, 1.42, -4.72), (-1.05, 1.42, -5.0), (-1.12, 1.38, -5.05), (-1.12, .8, -5.05)], .02, "yellow", 10)
     k.tube([(-1.08, .8, -4.55), (-1.08, 3.2, -4.55)], .02, "yellow", 10); k.tube([(-.42, .9, -3.95), (-.42, 3.3, -3.95)], .02, "yellow", 10)
+    # Gear lever in a leather boot, parking brake, pedals, floor mat.
+    k.lathe([(.075, 0), (.070, .02), (.050, .07), (.030, .13), (.016, .17)], "seat_side", 14, "y", (.24, .97, -4.62)); k.box((.24, .92, -4.60), (.24, .12, .46), "dash_low", bevel=.03); k.tube([(.24, 1.12, -4.62), (.25, 1.30, -4.66)], .009, "chrome", 8); k.sphere((.25, 1.325, -4.665), (.026, .034, .026), "wheel_rim", 12, 8); k.lathe([(.022, 0), (.024, .05), (.018, .07), (0, .07)], "led_red", 10, "y", (.18, .98, -4.45))
+    for x, w in ((.42, .07), (.60, .08), (.80, .06)): k.box((x, .985, -5.36), (w, .11, .018), "tyre", bevel=.006, rot=(-.7, 0, 0)); k.tube([(x, 1.0, -5.38), (x, 1.12, -5.50)], .010, "alu", 6)
+    k.box((.62, .862, -4.95), (.62, .010, .75), "tyre", bevel=.004)
+    # A marigold garland over the windscreen.
+    for q in range(46):
+        t = q / 45; x = -1.02 + 2.04 * t; y = 3.075 - .14 * math.sin(pi * (t * 3 % 1)); k.sphere((x, y, -5.335 + .10 * abs(x) ** 2), (.024, .022, .024), "marigold" if q % 5 else "yellow", 6, 4)
     # Pillars, header, visor, window sills.
-    for s in (-1, 1): k.tube([(s * 1.19, 1.15, -5.62), (s * 1.18, 2.1, -5.52), (s * 1.10, 3.05, -5.22)], [.055, .05, .06], "dash", 8)
-    k.box((0, 3.20, -5.12), (2.3, .22, .5), "dash_light", bevel=.05); k.box((DX, 2.985, -5.30), (.8, .20, .015), "visor", bevel=.004, rot=(.18, 0, 0))
+    for s in (-1, 1): k.tube([(s * 1.19, 1.15, -5.62), (s * 1.18, 2.1, -5.52), (s * 1.10, 3.05, -5.22)], [.055, .05, .06], "headliner", 10)
+    k.box((0, 3.20, -5.12), (2.3, .22, .5), "headliner", bevel=.05); k.box((DX, 2.985, -5.30), (.8, .20, .015), "visor", bevel=.004, rot=(.18, 0, 0))
     k.box((0, 2.99, -5.12), (.42, .15, .05), "black", bevel=.02, rot=(.2, 0, 0)); k.box((0, 2.985, -5.092), (.38, .11, .004), "mirror", faces="Z", rot=(.2, 0, 0))
-    k.box((1.17, 1.30, -4.9), (.13, .5, 1.5), "dash_light", bevel=.04); k.box((1.12, 1.575, -4.85), (.12, .06, 1.3), "dash", bevel=.025)
-    k.box((0, .83, -5.2), (2.3, .05, 1.6), "floor")
+    k.box((1.17, 1.30, -4.9), (.13, .5, 1.5), "dash_low", bevel=.04); k.box((1.12, 1.575, -4.85), (.12, .06, 1.3), "seat_side", bevel=.025)
+    k.box((0, .83, -5.2), (2.3, .05, 1.6), "vinyl")
     main = k.obj("cockpit", 40)
-    w = Kit(); w.torus(.235, .0165, "leather", 44, 10)
-    w.lathe([(0, .012), (.05, .010), (.068, -.004), (.066, -.03), (.03, -.05), (.03, -.14)], "dash", 24, "z")
+    w = Kit(); w.torus(.235, .0175, "wheel_rim", 56, 12)
+    w.lathe([(0, .018), (.045, .016), (.066, .006), (.074, -.008), (.070, -.032), (.03, -.05), (.03, -.14)], "dash_soft", 28, "z")
     for a in (pi * 1.08, -pi * .08, pi * 1.5):
         w.x = Euler((0, 0, a), "XYZ").to_matrix().to_4x4(); w.grid([[(x, y * (1.25 - x * 2.2), z - .012 + (.22 - x) * .03) for y, z in ((-.028, -.008), (-.022, .006), (.022, .006), (.028, -.008), (0, -.014), (-.028, -.008))] for x in np.linspace(.055, .228, 6)], "dash", flip=False); w.box((.15, 0, .004), (.085, .02, .006), "chrome", bevel=.003)
-    w.x = Matrix.Identity(4); w.poly([(-.02, -.018, .0145), (0, .026, .0145), (0, -.006, .0145)], "chrome"); w.poly([(.02, -.018, .0145), (0, -.006, .0145), (0, .026, .0145)], "chrome")
+    w.x = Matrix.Identity(4); w.poly([(-.02, -.018, .0190), (0, .026, .0190), (0, -.006, .0190)], "chrome"); w.poly([(.02, -.018, .0190), (0, -.006, .0190), (0, .026, .0190)], "chrome")
     for s in (-1, 1):
         for i in range(3): w.box((s * (.10 + .0 * i), -.012 + i * .012, .009), (.016, .008, .005), "black")
     wheel = w.obj("steering", 40)
@@ -142,13 +152,103 @@ if what == "cockpit":
     bake_ao([main], .5, 40); bake_ao([wheel], .1, 16); export(OUT + "/bus_cockpit.glb")
 
 if what == "cabin":
-    k = Kit(); k.box((0, .82, .4), (2.36, .04, 10.6), "floor", 1); 
-    k.box((0, 3.30, .4), (2.0, .03, 10.4), "dash_light")
-    for s in (-1, 1): k.box((s * 1.0, 3.08, .8), (.36, .14, 9.4), "dash_light", bevel=.05); k.box((s * .80, 3.02, .8), (.04, .015, 9.2), "cabin_light"); k.box((s * 1.19, 1.3, .6), (.05, .95, 10.6), "dash_light")
-    k.box((DX := .62, 1.7, -3.72), (1.05, 1.75, .04), "visor", bevel=.01)
-    def seat(x, z, m="seat"):
-        k.x = T((x, .84, z)); k.box((0, .40, .02), (.43, .12, .44), m, bevel=.045, uvs=2); k.box((0, .80, .23), (.43, .72, .11), m, bevel=.045, rot=(.16, 0, 0), uvs=2); k.box((0, 1.20, .30), (.27, .17, .085), "leather", bevel=.035, rot=(.16, 0, 0)); k.box((0, .17, .05), (.30, .32, .28), "black"); k.box((.225, .56, .03), (.035, .035, .34), "black", bevel=.012); k.x = Matrix.Identity(4)
+    class Rods(Kit):
+        def tube(s, path, r, m, n=8, caps=True):
+            """Long rods get extra rings, because the shade is baked at the corners only."""
+            if isinstance(r, (list, tuple)): return super().tube(path, r, m, n, caps)
+            out = [path[0]]
+            for a, b in zip(path, path[1:]): q = max(1, min(7, int(math.dist(a, b) / .35))); out += [tuple(a[i] + (b[i] - a[i]) * t / q for i in range(3)) for t in range(1, q + 1)]
+            super().tube(out, r, m, n, caps)
+    k = Rods(); F = .84; se = lambda a, q: math.copysign(abs(a) ** q, a)
+    def pad(rows, n, m, caps=True):
+        """Upholstery: rounded sections (centre y, z, half width, half thickness, wing, tilt) joined along the pad."""
+        P = []
+        for y, z, hw, th, wing, tilt in rows:
+            r = []
+            for j in range(n):
+                a = 2 * pi * (j + .5) / n; u = hw * se(math.cos(a), .55); t = th * se(math.sin(a), .6); t += wing * max(0, math.sin(a)) ** .5 * abs(u / hw) ** 3; r.append((u, y + t * math.cos(tilt), z - t * math.sin(tilt)))
+            P.append(r)
+        k.grid(P, m, wrap=True)
+        if caps: k.poly(P[0][::-1], m(0, 0) if callable(m) else m); k.poly(P[-1], m(len(P) - 2, 0) if callable(m) else m)
+    def seat(x, z, driver=False, n=14, aisle=0):
+        k.x = T((x, F, z)); mid = lambda j: 1 <= j <= n // 2 - 2
+        pad([(.385, -.245, .185, .02, 0, 0), (.395, -.235, .20, .045, .0, 0), (.395, -.19, .212, .062, .012, 0), (.385, -.05, .215, .062, .022, 0), (.375, .10, .215, .060, .022, 0), (.375, .20, .205, .05, .01, 0)], n, lambda i, j: "seat_print" if mid(j) and i > 0 else "seat_side")
+        B = [(.40, .215, .19, .045, .01, 1.45), (.46, .222, .215, .058, .028, 1.45), (.60, .232, .218, .058, .040, 1.44), (.74, .252, .215, .054, .040, 1.42), (.88, .280, .205, .050, .036, 1.40), (.99, .303, .185, .050, .030, 1.38), (1.00, .305, .178, .052, .030, 1.38), (1.12, .325, .168, .055, .032, 1.37), (1.21, .342, .150, .046, .016, 1.36), (1.235, .348, .125, .024, 0, 1.36)]
+        def back(i, j):
+            front = j < n // 2
+            if i >= 6: return "headcover" if not driver else "seat_side"
+            return ("seat_print" if mid(j) else "seat_side") if front else "seat_shell"
+        pad(B, n, back)
+        if not driver:
+            k.box((0, .63, .312), (.30, .20, .022), "seat_side", bevel=.008, rot=(.10, 0, 0)); k.tube([(-.15, .735, .325), (.15, .735, .325)], .006, "alu", 5, caps=False)   # magazine pocket
+            k.tube([(-.13, .97, .345), (-.13, 1.00, .385), (.13, 1.00, .385), (.13, .97, .345)], .011, "step_edge", 6, caps=False)   # grab rail on the back
+            for q in (-.12, .12): k.box((q, .165, .02), (.035, .33, .05), "alu", bevel=.01)
+            k.box((0, .02, .02), (.30, .02, .32), "alu", bevel=.006); k.box((0, .325, 0), (.36, .03, .40), "seat_shell")
+            if aisle: k.tube([(aisle * .238, .40, .20), (aisle * .238, .585, .18), (aisle * .238, .60, .13), (aisle * .238, .60, -.13), (aisle * .238, .575, -.155)], [.014, .016, .024, .024, .016], "seat_side", 7)
+        else:
+            k.box((0, .17, .02), (.34, .30, .36), "seat_shell", bevel=.03); k.box((.10, .33, -.02), (.02, .05, .30), "alu")
+            for q in range(5): k.box((0, .07 + q * .05, .02), (.37 - .02 * (q % 2), .035, .39 - .02 * (q % 2)), "tyre", bevel=.012)   # air suspension bellows
+            k.tube([(.235, 1.02, .30), (.20, .92, .20), (.0, .62, .14), (-.21, .43, .10)], .004, "tyre", 4); [k.tube([(e * .25, .60, .20), (e * .25, .60, -.12)], .026, "seat_side", 8) for e in (-1, 1)]
+        k.x = Matrix.Identity(4)
+    Z0, Z1 = -3.72, 5.72; L = Z1 - Z0; ZM = (Z0 + Z1) / 2
+    # Floor: speckled vinyl, a darker aisle with yellow edges, coved skirting, wheel boxes.
+    k.box((0, F - .02, .4), (2.40, .04, 10.7), "vinyl")
+    for e in (-1, 1):
+        k.box((e * .245, F + .003, ZM), (.022, .006, L), "step_edge", faces="xXY"); k.grid([[(e * 1.10, F, z), (e * 1.15, F + .02, z), (e * 1.17, F + .07, z)] for z in (Z0, Z1)], "panel_dark", flip=e < 0)
+        # Side wall below the windows: lower kick panel, grab strip, upper panel, sill and heater duct.
+        W = [(1.17, F + .07, "panel_dark"), (1.17, F + .30, "panel_dark"), (1.155, F + .31, "alu"), (1.155, F + .335, "alu"), (1.175, F + .345, "panel"), (1.18, 1.70, "panel"), (1.14, 1.755, "panel_dark"), (1.15, 1.80, "panel_dark"), (1.235, 1.815, "panel_dark")]
+        k.grid([[(e * x, y, z) for z in np.linspace(Z0, Z1, 9)] for x, y, _ in W], lambda i, j: W[i][2], flip=e < 0)
+        k.tube([(e * 1.12, F + .13, Z0 + .1), (e * 1.12, F + .13, Z1 - .5)], .035, "alu", 8)
+        # Pillars between the panes, gathered curtains tied back beside them, the rail they hang from.
+        PZ = [-2.55 + 1.42 * q for q in range(6)]
+        for q, z in enumerate(PZ): k.box((e * 1.215, 2.33, z), (.035, 1.10, .085), "panel", bevel=.014)
+        k.tube([(e * 1.165, 2.70, Z0 + .3), (e * 1.165, 2.70, Z1 - .1)], .009, "alu", 6)
+        for z in PZ:
+            for side in (-1, 1):
+                P = []
+                for t in np.linspace(0, 1, 9):
+                    y = 2.70 - t * .92; tie = .55 + .45 * abs(t - .62) / .62 if t < .62 else .55 + .35 * (t - .62) / .38; w = .17 * tie; P.append([(e * (1.165 - .020 * math.cos(u * pi * 7) * tie), y, z + side * (.045 + w * u + .03 * (1 - tie))) for u in np.linspace(0, 1, 15)])
+                k.grid(P, "curtain", flip=(side * e) > 0)
+                k.box((e * 1.158, 2.70 - .62 * .92, z + side * .09), (.050, .035, .11), "step_edge", bevel=.012)
+        # Luggage rack: closed underside with a service duct, open front with a rail.
+        R = [(1.20, 2.76, "panel"), (1.06, 2.735, "panel"), (.86, 2.745, "panel"), (.80, 2.77, "panel_dark"), (.775, 2.81, "panel_dark"), (.785, 2.85, "panel_dark"), (.83, 2.845, "panel_dark"), (1.22, 2.80, "panel_dark")]
+        k.grid([[(e * x, y, z) for z in np.linspace(Z0 + .15, Z1 - .15, 12)] for x, y, _ in R], lambda i, j: R[i][2], flip=e < 0)
+        k.tube([(e * .79, 2.93, Z0 + .15), (e * .79, 2.93, Z1 - .15)], .011, "alu", 7); k.box((e * .835, 2.752, ZM), (.028, .010, L - .5), "cabin_light", faces="yxX")
+        for z in np.arange(Z0 + .15, Z1, .94): k.tube([(e * .79, 2.84, z), (e * .79, 2.93, z), (e * .86, 3.17, z)], .009, "alu", 6, caps=False)
+        # Air vents, reading lamps, call button and speaker above each pair of seats.
+        for i in range(10):
+            z = -2.95 + i * .87 - .12; k.box((e * .96, 2.732, z), (.17, .012, .34), "panel_dark", bevel=.005)
+            for q in (-.11, .11):
+                k.lathe([(.034, -.002), (.030, -.012), (.022, -.010), (.0, -.004)], "seat_shell", 12, "y", (e * .925, 2.727, z + q)); k.box((e * .925, 2.718, z + q), (.05, .003, .006), "alu"); k.lathe([(.018, 0), (.014, -.007), (0, -.007)], "cabin_light", 8, "y", (e * 1.0, 2.727, z + q))
+            k.box((e * 1.0, 2.724, z), (.022, .004, .022), "led_green", faces="y")
+    # Bags on the racks.
+    rnd = np.random.default_rng(8)
+    for e in (-1, 1):
+        z = Z0 + .5
+        while z < Z1 - .7:
+            w = rnd.uniform(.34, .6); hgt = rnd.uniform(.17, .25); m = ("bag_a", "bag_b", "bag_c")[rnd.integers(3)]
+            if rnd.random() < .62:
+                k.x = T((e * 1.01, 2.83, z + w / 2), (0, rnd.uniform(-.12, .12), 0)); pad_ = [(hgt / 2 * a, (q - .5) * w * .98, .16 * b, hgt / 2 * b) for q, a, b in ((0, 1, .55), (.06, 1, .92), (.3, 1.03, 1), (.7, 1.03, 1), (.94, 1, .92), (1, 1, .55))]
+                k.grid([[(hw * se(math.cos(a), .5), y + th * se(math.sin(a), .5), zz) for a in np.linspace(0, 2 * pi, 13)[:-1]] for y, zz, hw, th in pad_], m, wrap=True); k.tube([(-e * .10, hgt * .95, -.08), (-e * .13, hgt * 1.12, 0), (-e * .10, hgt * .95, .08)], .010, "black", 5, caps=False); k.x = Matrix.Identity(4)
+            z += w + rnd.uniform(.08, .5)
+    # Curved headliner with a lit centre panel, emergency hatch and round speakers.
+    H = [(-1.24, 3.02), (-1.17, 3.17), (-1.02, 3.27), (-.80, 3.315), (-.42, 3.33), (-.40, 3.312), (0, 3.318), (.40, 3.312), (.42, 3.33), (.80, 3.315), (1.02, 3.27), (1.17, 3.17), (1.24, 3.02)]
+    k.grid([[(x, y, z) for x, y in H] for z in np.linspace(-4.75, Z1, 13)], lambda i, j: "panel" if j in (5, 6) else "headliner")
+    for e in (-1, 1): k.box((e * .455, 3.316, ZM), (.045, .012, L - .4), "cabin_light", faces="yxX")
+    for z in (-1.2, 2.6): k.box((0, 3.305, z), (.62, .02, .62), "panel", bevel=.012); k.tube([(-.12, 3.29, z - .2), (-.12, 3.265, z - .2), (.12, 3.265, z - .2), (.12, 3.29, z - .2)], .008, "led_red", 5)
+    # Rear wall with shelf, front partition behind the driver with a glass pane, clock and passenger display.
+    k.box((0, 1.35, 5.76), (2.36, 1.1, .05), "panel"); k.box((0, 1.90, 5.70), (2.3, .04, .22), "panel_dark", bevel=.012); k.box((0, 3.10, 5.76), (2.3, .5, .05), "panel")
+    k.box((.70, 1.28, -3.69), (.96, .86, .045), "panel", bevel=.012); k.tube([(.215, F, -3.69), (.215, 2.98, -3.69)], .019, "step_edge", 9); k.tube([(1.16, 1.7, -3.69), (1.16, 2.98, -3.69)], .014, "alu", 7); k.tube([(.215, 1.74, -3.69), (1.16, 1.74, -3.69)], .014, "alu", 7); k.tube([(.215, 2.60, -3.69), (1.16, 2.60, -3.69)], .012, "alu", 7)
+    k.poly([(.23, 1.75, -3.69), (1.15, 1.75, -3.69), (1.15, 2.59, -3.69), (.23, 2.59, -3.69)], "clear_glass")
+    k.box((-.70, 1.18, -3.69), (.90, .66, .045), "panel", bevel=.012); k.tube([(-.26, F, -3.69), (-.26, 3.30, -3.69)], .019, "step_edge", 9); k.tube([(-.26, 1.56, -3.69), (-1.14, 1.56, -3.69)], .018, "step_edge", 8)
+    for x, z in ((-.265, .53), (.265, 2.27)): k.tube([(x, 1.55, z + .30), (x, 3.31, z + .30)], .016, "alu", 8)
+    for e in (-1, 1):   # hand rail with straps along the aisle
+        k.tube([(e * .33, 3.05, -3.3), (e * .33, 3.05, 5.3)], .014, "alu", 7)
+        for z in np.arange(-3.0, 5.2, 1.74): k.tube([(e * .33, 3.05, z), (e * .33, 3.32, z)], .010, "alu", 6, caps=False)
+        for z in np.arange(-2.4, 5.0, .87): k.box((e * .33, 2.985, z), (.022, .11, .006), "seat_side"); k.x = T((e * .33, 2.885, z)) @ Matrix.Rotation(pi / 2, 4, "Y"); k.torus(.048, .008, "seat_shell", 10, 5); k.x = Matrix.Identity(4)
+    k.box((0, 3.18, -3.72), (.86, .17, .05), "black", bevel=.01)
+    k.lathe([(.055, 0), (.055, .30), (.045, .345), (.018, .355), (.018, .39), (0, .39)], "red_plastic", 14, "y", (-1.02, .90, -3.52)); k.box((-1.02, 1.30, -3.52), (.05, .03, .10), "black"); k.box((-.62, 1.36, -3.655), (.26, .18, .05), "white_paint", bevel=.012); k.box((-.62, 1.36, -3.629), (.10, .03, .002), "red_plastic"); k.box((-.62, 1.36, -3.629), (.03, .10, .002), "red_plastic")
     for i in range(10):
-        for x in (-.98 + .02, -.50, .50, .96): seat(x, -2.95 + i * .87)
-    seat(.62, -4.18)
-    o = k.obj("cabin", 40); bake_ao([o], 1.0, 20); export(OUT + "/bus_cabin.glb")
+        for x, a in ((-.96, 0), (-.50, 1), (.50, -1), (.96, 0)): seat(x, -2.95 + i * .87, aisle=a)
+    seat(.62, -4.18, True, 16)
+    o = k.obj("cabin", 44); bake_ao([o], .9, 24); export(OUT + "/bus_cabin.glb")

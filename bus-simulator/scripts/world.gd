@@ -4,7 +4,7 @@ extends Node3D
 ## added a piece per frame, and freed again once the bus has left them behind.
 
 const DIR := "res://assets/world/"
-const RANGES := {"tuft": 130.0, "bush": 175.0, "person_a": 180.0, "person_b": 180.0, "rail": 330.0, "boulder": 220.0, "lamp": 420.0, "pool": 420.0, "pothole": 150.0, "busstop": 420.0}
+const RANGES := {"tuft": 130.0, "bush": 175.0, "rail": 330.0, "boulder": 220.0, "lamp": 420.0, "pool": 420.0, "pothole": 150.0, "busstop": 420.0}
 const SOLID := {"lamp": Vector3(0.3, 6, 0.3), "rail": Vector3(0.25, 2, 4), "busstop": Vector3(10.4, 3, 2.8),
 	"tree_broad_a": Vector3(0.7, 5, 0.7), "tree_broad_b": Vector3(0.6, 5, 0.6), "tree_pine_a": Vector3(0.8, 6, 0.8), "tree_pine_b": Vector3(0.6, 6, 0.6), "tree_palm": Vector3(0.6, 6, 0.6), "boulder": Vector3(1.6, 1.6, 1.6)}
 
@@ -14,6 +14,7 @@ class Chunk:
 	var task := -1
 	var parts: Array = []      # Finished pieces waiting for the main thread
 	var solids: Array = []     # [prototype, Transform3D]
+	var people := PackedFloat32Array()   # x y z yaw seed, drawn by Crowd
 	var body := RID()
 	var ready := false
 
@@ -90,7 +91,7 @@ func _ready() -> void:
 	if Mats.loaded_map == null:
 		Mats.loaded_map = ImageTexture.create_from_image(_loaded)
 	for n: String in protos:
-		if n != "pothole":
+		if n != "pothole" and not n.begins_with("person"):
 			Mats.mesh(n)
 	_build_far()
 
@@ -389,8 +390,12 @@ func _parse(ch: Chunk) -> void:
 		var nm: String = protos[f.get_32()]
 		var cnt := f.get_32()
 		var d := f.get_buffer(cnt * 32).to_float32_array()
+		if nm.begins_with("person"):
+			for q in cnt:
+				ch.people.append_array([d[q * 8], d[q * 8 + 1], d[q * 8 + 2], d[q * 8 + 3], fposmod(d[q * 8] * 0.371 + d[q * 8 + 2] * 0.713, 1.0)])
+			continue
 		var split := RANGES.has(nm) and nm not in ["lamp", "busstop"]
-		var keep := density if nm in ["tuft", "bush", "person_a", "person_b"] else 1.0
+		var keep := density if nm in ["tuft", "bush"] else 1.0
 		var bufs := {}
 		var pools := PackedFloat32Array()
 		for q in cnt:
@@ -465,12 +470,10 @@ func _attach(ch: Chunk, part: Array) -> void:
 	mm.buffer = buf
 	var node := MultiMeshInstance3D.new()
 	node.multimesh = mm
-	if nm in ["pool", "pothole", "tuft", "rail", "person_a", "person_b", "boulder"]:
+	if nm in ["pool", "pothole", "tuft", "rail", "boulder"]:
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if RANGES.has(nm):
 		node.visibility_range_end = RANGES[nm]
-	if nm.begins_with("person"):
-		node.extra_cull_margin = 8.0
 	ch.root.add_child(node)
 
 ## Flat ground decal: lamp glow or pothole.

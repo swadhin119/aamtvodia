@@ -168,27 +168,15 @@ if group == "street":
     k = Kit(); k.tube([(0, 0, 0), (0, 4, 0), (0, 7.6, 0), (0, 8.5, .35), (0, 8.85, 1.1), (0, 8.95, 2.2)], [.11, .085, .07, .06, .05, .045], "metal", 8); k.box((0, .25, 0), (.36, .5, .36), "concrete", bevel=.04); k.box((0, 8.93, 2.5), (.30, .11, .85), "metal", bevel=.04); k.box((0, 8.87, 2.52), (.22, .02, .62), "lamp_street", faces="yxXzZ"); save(k, "lamp", 2, 12)
     k = Kit(); k.box((0, .08, 0), (11, .16, 3.2), "paving", .4); k.box((0, 2.92, -.1), (10.4, .13, 2.9), "metal", bevel=.05); k.box((0, 2.80, -.1), (9.8, .05, .12), "lamp_street", faces="y")
     for x in (-4.8, -1.6, 1.6, 4.8): k.box((x, 1.5, -1.3), (.09, 2.8, .09), "metal")
-    for x in (-3.2, 0, 3.2): k.box((x, 1.55, -1.3), (3.0, 2.1, .03), "car_glass")
+    for x in (-3.2, 0, 3.2): k.box((x, 1.55, -1.3), (3.0, 2.1, .02), "clear_glass"); k.box((x, 2.62, -1.3), (3.1, .05, .05), "metal"); k.box((x, .48, -1.3), (3.1, .05, .05), "metal")
     for x in (-3, 0.2): k.box((x, .58, -.75), (2.6, .07, .45), "timber", bevel=.02); k.box((x - 1, .33, -.75), (.07, .45, .35), "metal"); k.box((x + 1, .33, -.75), (.07, .45, .35), "metal")
     k.box((5.15, 1.5, -.2), (.16, 2.5, 1.5), "metal", bevel=.03)
     for s, f in ((-1, "x"), (1, "X")): k.box((5.15 + s * .085, 1.55, -.2), (.01, 2.1, 1.3), "poster", faces=f)
     k.tube([(-5.6, 0, 1.2), (-5.6, 3.0, 1.2)], .04, "metal", 8); k.box((-5.6, 2.85, 1.2), (.04, .62, .62), "sign_blue", bevel=.01); save(k, "busstop", 2.5, 24)
     k = Kit(); w = [(.0, .42), (.035, .45), (.06, .50), (.06, .54), (.02, .575), (.02, .60), (.06, .635), (.06, .675), (.035, .725), (.0, .755)]
-    k.grid([[(-x - .06, y, z) for x, y in w] for z in (-2, -.7, .7, 2)], "galv"); k.grid([[(-x - .05, y, z) for x, y in w] for z in (-2, 2)], "galv", flip=True)
+    k.grid([[(-x - .06, y, z) for x, y in w] for z in (-2, -.7, .7, 2)], "galv", flip=True); k.grid([[(-x - .05, y, z) for x, y in w] for z in (-2, 2)], "galv")
     for z in (-1, 1): k.box((0, .28, z), (.1, .95, .14), "galv")
     save(k, "rail", 1, 12)
     k = Kit(); k.lathe([(1.0, -26), (1.0, 0), (1.6, 0)], "concrete", 16); k.box((0, .6, 0), (17, 1.3, 2.4), "concrete", .3, bevel=.2); save(k, "pier", 4, 12)
-    for nm, sit in (("person_a", 0), ("person_b", 0), ("person_sit", 1)):
-        k = Kit(); f = nm == "person_b"
-        if sit:
-            for s in (-1, 1): k.tube([(s * .1, .50, .05), (s * .11, .52, -.35), (s * .11, .1, -.40)], [.085, .07, .05], "trousers", 8)
-        else:
-            for s in (-1, 1): st = s * .11; k.tube([(s * .10, .9, 0), (s * .10, .48, st * .6), (s * .10, .08, st)], [.09, .065, .048], "trousers", 8); k.box((s * .10, .045, st - .05), (.09, .09, .26), "black", bevel=.03)
-            if f: k.lathe([(.27, .35), (.21, .75), (.16, 1.0)], "cloth", 12)
-        b = -.38 if sit else 0; k.lathe([(.155, .86 + b), (.165, .95 + b), (.15, 1.1 + b), (.19, 1.32 + b), (.175, 1.42 + b), (.07, 1.48 + b), (.055, 1.54 + b)], "cloth", 12)
-        k.sphere((0, 1.63 + b, -.005), (.085, .115, .10), "skin", 12, 9); k.sphere((0, 1.665 + b, .02), (.094, .10, .102), "hair", 12, 8)
-        if f: k.sphere((0, 1.55 + b, .08), (.07, .12, .05), "hair", 8, 6)
-        for s in (-1, 1): k.tube([(s * .19, 1.39 + b, 0), (s * .235, 1.12 + b, s * .03), (s * .22, .9 + b + (.05 if sit else 0), -s * .07 - (.2 if sit else 0))], [.055, .045, .035], "cloth" if s else "skin", 7); k.sphere((s * .22, .85 + b + (.05 if sit else 0), -s * .08 - (.24 if sit else 0)), .042, "skin", 6, 5)
-        save(k, nm, .5, 16, 60)
     k = Kit(); q = random.Random(2); n = 14; R = [[(lambda d, e: (d[0] * e * 1.4, d[1] * e, d[2] * e * 1.1))((math.sin(pi * i / 9) * math.cos(2 * pi * j / n), math.cos(pi * i / 9), -math.sin(pi * i / 9) * math.sin(2 * pi * j / n)), 1 if i in (0, 9) else q.uniform(.78, 1.12)) for j in range(n)] for i in range(10)]
     k.grid(R, "rock", lambda i, j: (j * .2, i * .2), wrap=True, flip=True); save(k, "boulder", 1.5, 12, 25)

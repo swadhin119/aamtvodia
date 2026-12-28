@@ -12,7 +12,13 @@ const LOOKS := {
 ## Hour of the day -> look, for the moving clock in Free Drive.
 const HOURS := [[0.0, "night"], [5.0, "night"], [6.3, "sunset"], [8.0, "day"], [16.2, "day"], [18.0, "sunset"], [19.3, "night"], [24.0, "night"]]
 const DAY_SECONDS := 720.0
-const SKY := "shader_type sky; uniform sampler2D a : source_color, filter_linear, repeat_enable; uniform sampler2D b : source_color, filter_linear, repeat_enable; uniform float t = 0.0; uniform vec2 gain = vec2(1.0); void sky() { vec2 c = SKY_COORDS; COLOR = mix(textureLod(a, c, 0.0).rgb * gain.x, textureLod(b, c, 0.0).rgb * gain.y, t); }"
+const SKY := "shader_type sky; uniform sampler2D a : source_color, filter_linear, repeat_enable; uniform sampler2D b : source_color, filter_linear, repeat_enable;
+uniform float t = 0.0; uniform vec2 gain = vec2(1.0); uniform vec3 ground = vec3(0.2); uniform float shine = 1.5;
+void sky() {
+	vec2 c = SKY_COORDS; COLOR = mix(textureLod(a, c, 0.0).rgb * gain.x, textureLod(b, c, 0.0).rgb * gain.y, t);
+	// Reflections see lit ground below the horizon; the photographs only have a dark mirror image there.
+	if (AT_CUBEMAP_PASS) { COLOR = mix(ground * mix(1.0, 0.62, smoothstep(0.0, -0.7, EYEDIR.y)), min(COLOR, vec3(9.0)) * shine, smoothstep(-0.03, 0.015, EYEDIR.y)); }
+}"
 const QUALITY := [
 	{"scale": 0.65, "radius": 230.0, "density": 0.3, "shadow": 0, "msaa": 0, "glow": false, "probe": false, "cars": 0.5},
 	{"scale": 0.8, "radius": 330.0, "density": 0.6, "shadow": 1, "msaa": 0, "glow": true, "probe": false, "cars": 0.75},
@@ -103,6 +109,8 @@ func _blend(from: String, to: String, t: float, foggy: bool, azimuth: float) -> 
 	_sky.set_shader_parameter("t", t)
 	# The photographed skies are stored at a quarter of their brightness, to keep the sun above white.
 	_sky.set_shader_parameter("gain", Vector2(a["gain"], b["gain"]))
+	var earth: Color = (l["tone"] as Color).lerp(l["fog"], 0.5).srgb_to_linear() * Color(0.62, 0.58, 0.50) * (0.7 + 1.1 * l["power"])
+	_sky.set_shader_parameter("ground", Vector3(earth.r, earth.g, earth.b))
 	var az := deg_to_rad(azimuth)
 	env.sky_rotation.y = PI - deg_to_rad(azimuth - 35.0)
 	var el := deg_to_rad(l["elev"])

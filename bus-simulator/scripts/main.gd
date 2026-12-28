@@ -26,6 +26,7 @@ var bus: BusController
 var traffic: Traffic
 var camera: FollowCamera
 var ambience: Ambience
+var crowd: Crowd
 var stage := Stage.MENU
 var mission: Dictionary = {}
 var time_left := 0.0
@@ -80,6 +81,9 @@ func _ready() -> void:
 	camera.world = world
 	add_child(camera)
 	camera.make_current()
+	crowd = Crowd.new()
+	crowd.world = world
+	add_child(crowd)
 	ambience = Ambience.new()
 	ambience.world = world
 	add_child(ambience)
@@ -151,6 +155,7 @@ func can_drive(m: Dictionary) -> bool:
 	return need == "Any Coach" or bus_spec(selected)["name"] == need
 
 func _spawn(at: Transform3D, cars: int) -> void:
+	crowd.queue.clear()
 	for n: Node in [bus, traffic]:
 		if is_instance_valid(n):
 			remove_child(n)
@@ -181,10 +186,24 @@ func _spawn(at: Transform3D, cars: int) -> void:
 		v.bus = bus
 		v.traffic = traffic
 	camera.target = bus
+	crowd.traffic = traffic
 	bus.wipers = world.wet > 0.3
 	bus.audio.horn_kind = int(options["horn"])
 	ambience.bus = bus
 	_was_dark = sky.is_dark()
+
+## A point beside the bus, on the ground or pavement there.
+func _kerb(local: Vector3) -> Vector3:
+	var p := bus.global_transform * local
+	p.y = world.surface(p.x, p.z) + (0.14 if local.x < -2.0 else 0.02)
+	return p
+
+## Place in the queue at the first stop of the mission.
+func _in_line(i: int) -> Transform3D:
+	var stop := _spot(mission["start"])
+	var p := stop * Vector3(-3.1 - 0.25 * (i % 2), 0, -4.6 + i * 0.62)
+	p.y = world.surface(p.x, p.z) + 0.14
+	return Transform3D(stop.basis * Basis(Vector3.UP, -0.9 + 0.7 * fmod(i * 0.618, 1.0)), p)
 
 func _spot(place: String, back := 0.0) -> Transform3D:
 	var p: Dictionary = world.places[place]
@@ -236,6 +255,7 @@ func start_mission(m: Dictionary) -> void:
 	await _begin(Stage.TO_START, _spot(m["start"], 48.0), cars, look, m.get("weather") == "Fog")
 	time_left = float(m["time_limit_minutes"]) * SECONDS_PER_MINUTE
 	set_goal(m["start"])
+	crowd.wait_at(mini(int(m["passengers"]), 18), _in_line)
 	bus.set_board((m["destination"] as String).trim_suffix(" Bus Stand"))
 	toast(tr("Stop inside the marked bay"))
 
@@ -320,8 +340,11 @@ func _physics_process(delta: float) -> void:
 				bus.set_door(true)
 		Stage.BOARDING:
 			if bus.door >= 1.0:
+				var was := int(aboard)
 				aboard = minf(total, aboard + delta / SECONDS_PER_PASSENGER)
-				bus.set_riders(int(aboard))
+				if int(aboard) != was:
+					bus.set_riders(int(aboard))
+					crowd.board(_kerb(bus.DOOR), _in_line)
 				if aboard >= total:
 					stage = Stage.DRIVING
 					bus.set_door(false)
@@ -333,8 +356,11 @@ func _physics_process(delta: float) -> void:
 				bus.set_door(true)
 		Stage.ALIGHTING:
 			if bus.door >= 1.0:
+				var was := int(aboard)
 				aboard = maxf(0.0, aboard - delta / SECONDS_PER_PASSENGER)
-				bus.set_riders(int(aboard))
+				if int(aboard) != was:
+					bus.set_riders(int(aboard))
+					crowd.alight(_kerb(bus.DOOR), _kerb(Vector3(-4.0 - was % 3, 0, -9.0 + was * 0.7)), fmod(was * 0.618, 1.0))
 				if aboard <= 0.0:
 					_finish(true)
 	# The clock runs only while driving with passengers.

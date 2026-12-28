@@ -16,16 +16,16 @@ def T(pos=(0, 0, 0), rot=(0, 0, 0), scale=(1, 1, 1)):
 
 # Untextured materials are merged into one surface: colour goes to vertex colours, roughness and
 # metalness to the second UV set. Fewer surfaces means fewer draw calls on phones.
-FLAT = dict(concrete=(.60, .585, .55, .9, 0), paving=(.50, .49, .47, .9, 0), metal=(.32, .34, .36, .45, .6), galv=(.60, .63, .65, .35, .75), tank=(.05, .05, .06, .5, 0), black=(.035, .037, .04, .55, 0),
+FLAT = dict(concrete=(.60, .585, .55, .9, 0), paving=(.50, .49, .47, .9, 0), metal=(.32, .34, .36, .45, .6), galv=(.66, .68, .69, .42, .45), tank=(.05, .05, .06, .5, 0), black=(.035, .037, .04, .55, 0),
     tyre=(.045, .045, .048, .92, 0), rim=(.72, .74, .77, .22, .95), chrome=(.85, .86, .88, .08, 1), mirror=(.8, .84, .88, .02, 1), white_paint=(.78, .79, .80, .3, .1), car_glass=(.03, .04, .05, .05, .4), seat=(.10, .15, .34, .95, 0),
     leather=(.05, .05, .055, .55, 0), dash=(.085, .09, .098, .68, 0), dash_light=(.36, .37, .38, .72, 0), floor=(.17, .18, .2, .85, 0), visor=(.05, .06, .07, .4, 0), yellow=(.92, .66, .04, .35, 0), red_plastic=(.75, .04, .03, .35, 0),
     auto_green=(.03, .26, .11, .35, .1), auto_yellow=(.9, .62, .04, .45, 0), truck_paint=(.75, .22, .05, .4, 0), truck_box=(.42, .2, .09, .75, 0), tarp=(.24, .27, .2, .95, 0), sign_blue=(.05, .22, .65, .4, 0), poster=(.95, .55, .16, .4, 0))
-# People: base colour in UV/UV2.x, how much the instance colour dyes it in UV2.y.
-SKIN = dict(cloth=(.75, .72, .70, 1), skin=(.52, .34, .23, 0), hair=(.04, .03, .03, 0), trousers=(.12, .13, .19, 0), black=(.05, .05, .05, 0))
+# Bus interior. The sixth number picks the fine structure: 1 wool, 2 leather or grained plastic, 3 floor, 4 jacquard, 5 curtain.
+FLAT.update(seat_print=(.10, .145, .30, .95, 0, 4), seat_side=(.085, .092, .12, .62, 0, 2), seat_shell=(.15, .155, .165, .6, 0, 2), headcover=(.74, .72, .67, .95, 0, 1), curtain=(.36, .13, .07, .95, 0, 5), headliner=(.70, .69, .66, .9, 0, 1), panel=(.56, .555, .54, .62, 0, 2), panel_dark=(.20, .205, .215, .62, 0, 2), vinyl=(.20, .205, .215, .55, 0, 3), step_edge=(.80, .66, .14, .5, 0), wood_trim=(.20, .095, .045, .28, 0, 2), bag_a=(.09, .11, .17, .85, 0, 1), bag_b=(.30, .06, .05, .8, 0, 2), bag_c=(.27, .22, .14, .9, 0, 1), marigold=(.95, .42, .02, .9, 0, 1), dash_soft=(.085, .088, .096, .78, 0, 2), dash_low=(.27, .275, .28, .7, 0, 2), wheel_rim=(.035, .035, .038, .5, 0, 2), glass_edge=(.10, .14, .15, .1, .2), alu=(.62, .63, .64, .32, .85))
 lin = lambda c: c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
 
 def merge_flat(o):
-    me = o.data; names = [m.name for m in me.materials]; person = "cloth" in names; table = SKIN if person else FLAT
+    me = o.data; names = [m.name for m in me.materials]; table = FLAT
     if not any(n in table for n in names): return
     uv = me.uv_layers[0]; uv2 = me.uv_layers.new(name="UV2"); uv = me.uv_layers[0]; col = me.color_attributes[0]; keep = [n for n in names if n not in table]; target = len(keep)
     for p in me.polygons:
@@ -33,12 +33,11 @@ def merge_flat(o):
         if n in table:
             c = table[n]
             for l in p.loop_indices:
-                if person: uv.data[l].uv = (c[0], c[1]); uv2.data[l].uv = (c[2], c[3])
-                else: a = col.data[l].color[0]; col.data[l].color = (a * lin(c[0]), a * lin(c[1]), a * lin(c[2]), 1); uv2.data[l].uv = (c[3], c[4])
+                a = col.data[l].color[0]; col.data[l].color = (a * lin(c[0]), a * lin(c[1]), a * lin(c[2]), 1 - (c[5] if len(c) > 5 else 0) / 10); uv2.data[l].uv = (c[3], c[4])
             p.material_index = target
         else: p.material_index = keep.index(n)
     idx = [p.material_index for p in me.polygons]; me.materials.clear()
-    for n in keep + ["person" if person else "flat"]: me.materials.append(mat(n))
+    for n in keep + ["flat"]: me.materials.append(mat(n))
     me.polygons.foreach_set("material_index", idx)
 
 class Kit:

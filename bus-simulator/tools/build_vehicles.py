@@ -4,8 +4,8 @@ vehicle's paint; v = lamp: .2 head, .4 tail and brake, .6 left and .8 right indi
 import sys, math, os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from mk import *; from vehicle_specs import *
 OUT, group = sys.argv[sys.argv.index("--") + 1:][:2]; reset(); pi = math.pi; I4 = Matrix.Identity(4)
 HEAD, TAIL, LEFT, RIGHT, PAINT = .2, .4, .6, .8, .9
-FLAT.update(paint=(1, 1, 1, .28, .1), alloy=(.62, .64, .66, .28, .9), steel=(.30, .31, .33, .45, .7), hub=(.10, .10, .11, .5, .5), cream=(.78, .70, .52, .4, 0), wood=(.36, .22, .12, .85, 0), rust=(.25, .13, .08, .9, 0), canvas=(.17, .20, .15, .95, 0), rexine=(.05, .05, .055, .5, 0),
-    lamp=(.85, .87, .9, .06, .1), lens_red=(.42, .012, .012, .12, 0), lens_amber=(.65, .22, .02, .15, 0), skin_=(.34, .20, .13, .7, 0), shirt=(.33, .37, .46, .9, 0), khaki=(.40, .33, .22, .9, 0), denim=(.07, .09, .16, .9, 0), helmet=(.05, .05, .06, .15, 0), red_deep=(.42, .035, .03, .35, .1), blue_deep=(.03, .08, .26, .35, .1), auto_top=(.72, .50, .06, .75, 0), auto_body=(.05, .17, .075, .3, .1), white_dirty=(.66, .65, .60, .5, 0), under=(.018, .018, .02, .9, 0))
+FLAT.update(carpet=(.13, .13, .14, .95, 0), trim_dark=(.11, .11, .12, .6, 0), trim_mid=(.30, .295, .285, .75, 0), trim_seat=(.22, .215, .21, .8, 0), cloth_in=(.42, .39, .35, .95, 0), paint=(1, 1, 1, .28, .1), alloy=(.74, .75, .77, .25, .7), steel=(.30, .31, .33, .45, .7), hub=(.10, .10, .11, .5, .5), cream=(.78, .70, .52, .4, 0), wood=(.36, .22, .12, .85, 0), rust=(.25, .13, .08, .9, 0), canvas=(.17, .20, .15, .95, 0), rexine=(.05, .05, .055, .5, 0),
+    lamp=(.85, .87, .9, .06, .1), lens_red=(.42, .012, .012, .12, 0), lens_amber=(.65, .22, .02, .15, 0), skin_=(.34, .20, .13, .7, 0), shirt=(.33, .37, .46, .9, 0), khaki=(.40, .33, .22, .9, 0), denim=(.07, .09, .16, .9, 0), helmet=(.05, .05, .06, .15, 0), red_deep=(.42, .035, .03, .35, .1), blue_deep=(.03, .08, .26, .35, .1), auto_top=(.88, .70, .10, .75, 0), auto_body=(.09, .36, .17, .28, 0), white_dirty=(.66, .65, .60, .5, 0), under=(.018, .018, .02, .9, 0))
 
 class V(Kit):
     def __init__(s): super().__init__(); s.keep = {}
@@ -33,14 +33,25 @@ class V(Kit):
         s.x = I4; s.tag(i, (idx + 1) / 8)
 def done(objs, name, ao=1.2, s=28): bake_ao(objs, ao, s, 0.0); export(f"{OUT}/{name}.glb"); reset()
 
-def person(k, hip, lean=.12, shirt="shirt", legs="denim", hands=((-.3, 1.0, -.45), (.3, 1.0, -.45)), feet=((-.17, .32, -.10), (.17, .32, -.10)), knees=((-.20, .72, -.38), (.20, .72, -.38)), helmet=True):
-    x, y, z = hip; top = (x, y + .50, z - lean); k.tube([(x, y - .04, z), (x, y + .16, z - lean * .3), (x, y + .34, z - lean * .7), (x, y + .50, z - lean), (x, y + .555, z - lean)], [.15, .155, .185, .16, .06], shirt, 12); k.tube([(x, y + .52, z - lean), (x, y + .64, z - lean - .02)], .05, "skin_", 8)
-    c = (x, y + .73, z - lean - .03)
-    if helmet: k.sphere(c, (.135, .145, .155), "helmet", 14, 10); k.box((c[0], c[1] - .01, c[2] - .125), (.19, .10, .06), "car_glass", bevel=.025)
-    else: k.sphere(c, (.085, .115, .10), "skin_", 12, 8); k.sphere((c[0], c[1] + .035, c[2] + .015), (.095, .10, .108), "black", 12, 8)
-    for i, e in enumerate((-1, 1)):
-        sh = (x + e * .20, y + .46, z - lean); h = hands[i]; el = ((sh[0] + h[0]) / 2 + e * .07, (sh[1] + h[1]) / 2 - .10, (sh[2] + h[2]) / 2 + .03); k.tube([sh, el, h], [.062, .048, .036], shirt, 8); k.sphere(h, .045, "skin_", 8, 6)
-        k.tube([(x + e * .09, y, z), knees[i], feet[i]], [.095, .072, .05], legs, 9); k.box((feet[i][0], feet[i][1] - .02, feet[i][2] - .07), (.09, .08, .25), "black", bevel=.03)
+IN = [None]
+def inside(name, sp, hw, belt, cz, cy, zf, zr):
+    """What shows through the glass: seats, dashboard, wheel, shelf. cz, cy is the floor below the driver's hips."""
+    k = Kit(); w = hw - .10; back = cz + .98 if name != "car_suv" else cz + 1.02; k.box((0, cy - .01, cz), (w * 2, .04, 2.1), "carpet"); k.box((0, belt - .60, (zf + cz - .78) / 2 + .20), (w * 1.5, .5, cz - .78 - zf - .5), "under"); k.box((0, belt - .33, (back + .16 + zr) / 2 - .08), (w * 1.5, .5, zr - back - .30), "under"); k.box((0, belt - .07, (back + .18 + zr) / 2 - .14), (w * 1.75, .025, zr - back - .42), "trim_dark")
+    def seat(x, z, wide=.24, tilt=.36, heads=(0,)):
+        S = lambda a, q: math.copysign(abs(a) ** q, a); y = cy + .20; m = lambda i, j: "cloth_in" if 1 <= j <= 4 else "trim_seat"
+        def pad(rows): k.grid([[(x + hh * S(math.cos(a), .55), yy + th * S(math.sin(a), .6) * math.cos(t), zz - th * S(math.sin(a), .6) * math.sin(t)) for a in (2 * pi * (j + .5) / 12 for j in range(12))] for yy, zz, hh, th, t in rows], m, wrap=True)
+        pad([(y, z - .30, wide * .9, .03, 0), (y + .02, z - .27, wide, .06, 0), (y - .01, z, wide, .07, 0), (y - .01, z + .16, wide * .95, .04, 0)]); c, q = math.cos(tilt), math.sin(tilt); t = 1.57 - tilt
+        pad([(y + h * c, z + .13 + h * q, wide * f, th, t) for h, f, th in ((.02, .85, .05), (.10, 1, .065), (.35, 1, .06), (.52, .92, .05), (.57, .75, .02))])
+        for e in heads: h = .69; k.x = T((x + e, y + h * c, z + .13 + h * q), (tilt, 0, 0)); k.box((0, 0, 0), (.24, .17, .085), "trim_seat", bevel=.035); [k.box((v, -.11, 0), (.012, .10, .012), "chrome") for v in (-.05, .05)]; k.x = I4
+        k.box((x, cy + .08, z - .05), (wide * 1.6, .14, .40), "under")
+    for e in (-1, 1): seat(e * .37, cz)
+    seat(0, back - .22, w * .92, .40, (-.42, .42)); dz = cz - .62; dy = belt - .04
+    k.grid([[(x, dy + yy - .05 * abs(x / w) ** 3, dz + zz) for x in np.linspace(-w * .97, w * .97, 9)] for yy, zz in ((-.40, .10), (-.26, .08), (-.22, .02), (-.05, .0), (.0, -.05), (.01, -.28), (-.01, -.55))], lambda i, j: "trim_dark" if i > 2 else "trim_mid")
+    k.box((.37, dy + .02, dz - .02), (.36, .07, .16), "trim_dark", bevel=.03); k.box((0, dy + .015, dz + .0), (.24, .14, .02), "car_glass", bevel=.008); k.box((0, cy + .16, cz - .20), (.18, .22, .8), "trim_mid", bevel=.03); k.tube([(0, cy + .27, cz - .34), (0, cy + .42, cz - .38)], .012, "chrome", 6); k.sphere((0, cy + .44, cz - .385), .026, "trim_dark", 8, 6)
+    k.x = T((.37, cy + .60, cz - .43), (-.42, 0, 0)); k.lathe([(.180 + .015 * math.cos(q), .015 * math.sin(q)) for q in np.linspace(0, 2 * pi, 8)], "trim_dark", 26, "z"); k.box((0, 0, .0), (.33, .045, .02), "trim_dark", bevel=.008); k.box((0, -.08, 0), (.045, .16, .02), "trim_dark"); k.lathe([(0, .03), (.05, .025), (.055, -.02), (.02, -.28)], "trim_dark", 12, "z"); k.x = I4
+    k.box((0, sp["top"] - .17, cz - .36), (.22, .065, .02), "trim_dark", bevel=.01)
+    for e in (-1, 1): k.box((e * (w + .015), belt - .20, cz + .1), (.03, .36, 1.9), "trim_mid"); k.box((e * (w - .02), belt - .20, cz - .05), (.06, .05, .5), "trim_dark", bevel=.02)
+    IN[0] = k.obj("inside", 40)
 
 if group == "cars":
     for name, sp in CARS.items():
@@ -53,16 +64,16 @@ if group == "cars":
                 j2 = (j + 1) % N; c = R[i][j][3]; q = [(i, j2), (i, j), (i + 1, j), (i + 1, j2)][::-1]; k.f.append([a * N + b for a, b in q]); k.uv.append([uvp(a, b, c) for a, b in q]); k.m.append(m)
         k.f.append([(len(R) - 1) * N + j for j in range(N)]); k.uv.append([uvp(len(R) - 1, j, "F") for j in range(N)]); k.m.append(m); shell = k.obj("body", 55)
         d = V(); r = sp["wr"]; Ro = np.array(sp["rows"]); hw = Ro[3, 5]; zf, zr = Ro[:, 3].min(), Ro[:, 4].max(); a0, a1 = sp["axles"]; b0 = sp["belt"][0]; gx = sp["glass"][0][0]
-        d.box((0, .23, 0), (hw * 1.7, .05, (zr - zf) * .86), "under"); d.box((0, .55, (a0 + a1) / 2), (hw * 1.72, .6, a1 - a0 - r * 2.5), "under")
+        d.box((0, .23, 0), (hw * 1.7, .05, (zr - zf) * .86), "under"); cz, cy = {"car_sedan": (.16, .24), "car_hatch": (.10, .29), "car_suv": (.10, .42)}[name]; inside(name, sp, hw, b0, cz, cy, zf, zr)
         for w, z in enumerate((a0, a1)):
-            for e in (-1, 1): d.lathe([(r * 1.2, e * (hw - .30)), (r * 1.2, e * (hw - .015))], "under", 18, "x", (0, r, z), -.35, pi + .35); d.box((e * (hw - .31), r + .1, z), (.03, r * 2.2, r * 2.4), "under"); d.wheel(e * (hw - .115), r, z, r, .205 if name != "car_suv" else .235, w, {"car_sedan": 10, "car_hatch": 6, "car_suv": 5}[name], "alloy" if name != "car_hatch" else "steel")
+            for e in (-1, 1): d.lathe([(r * 1.2, e * (hw - .30)), (r * 1.2, e * (hw - .015))], "under", 18, "x", (0, r, z), -.35, pi + .35); d.lathe([(r * 1.19, e * (hw - .015)), (r * 1.19, e * (hw - .30))], "under", 18, "x", (0, r, z), -.35, pi + .35); d.box((e * (hw - .31), r + .1, z), (.03, r * 2.2, r * 2.4), "under"); d.wheel(e * (hw - .115), r, z, r, .205 if name != "car_suv" else .235, w, {"car_sedan": 10, "car_hatch": 6, "car_suv": 5}[name], "alloy" if name != "car_hatch" else "steel")
         for e in (-1, 1):
             i = len(d.f); d.x = T((e * (hw + .075), b0 + .07, gx + .30), (0, e * -.12, 0)); d.box((0, 0, 0), (.20, .135, .11), "paint", bevel=.045); d.tag(i, PAINT); d.box((0, 0, .056), (.165, .10, .006), "mirror", bevel=.002); d.x = I4; d.box((e * (hw - .02), b0 + .01, gx + .28), (.12, .03, .06), "black")
         d.tube([(-hw * .6, .24, zr - .25), (-hw * .6, .23, zr + .01)], .028, "chrome", 10)
         if name == "car_suv":
             for e in (-1, 1): d.tube([(e * .60, 1.72, -.15), (e * .62, 1.80, -.02), (e * .62, 1.80, 1.35), (e * .60, 1.71, 1.5)], .016, "chrome", 6)
         else: d.tube([(0, sp["top"] - .01, .45), (0, sp["top"] + .12, .56)], .008, "black", 5)
-        done([shell, d.obj("parts", 35)], name)
+        done([shell, d.obj("parts", 35), IN[0]], name)
 
 if group == "auto":
     k = V(); z0 = -1.42
@@ -78,7 +89,7 @@ if group == "auto":
     for z, y, w in ((-.62, 1.75, .60), (.15, 1.78, .635), (.95, 1.73, .64)): k.tube([(-w - .008, y - .22, z), (-w - .004, y - .07, z), (-w * .86, y, z), (0, y + .03, z), (w * .86, y, z), (w + .004, y - .07, z), (w + .008, y - .22, z)], .013, "auto_top", 6)
     k.poly([(.24, 1.16, 1.352), (-.24, 1.16, 1.352), (-.24, 1.42, 1.342), (.24, 1.42, 1.342)][::-1], "car_glass")
     # Windscreen with frame and wiper.
-    A, B, C, D = (-.47, 1.08, -1.00), (.47, 1.08, -1.00), (.49, 1.60, -.945), (-.49, 1.60, -.945); k.poly([A, B, C, D][::-1], "car_glass"); k.tube([A, D, C, B, A], .020, "black", 6); k.tube([(.05, 1.08, -1.03), (.30, 1.35, -1.0)], .008, "black", 5)
+    A, B, C, D = (-.47, 1.08, -1.00), (.47, 1.08, -1.00), (.49, 1.60, -.945), (-.49, 1.60, -.945); k.poly([A, B, C, D][::-1], "clear_glass"); k.tube([A, D, C, B, A], .020, "black", 6); k.tube([(.05, 1.08, -1.03), (.30, 1.35, -1.0)], .008, "black", 5)
     for e in (-1, 1):
         k.tube([(e * .60, .52, -.78), (e * .56, 1.05, -.90), (e * .53, 1.55, -.94)], .020, "black", 7); k.tube([(e * .63, .90, .36), (e * .63, 1.62, .32)], .020, "black", 7); k.tube([(e * .64, 1.0, .36), (e * .64, 1.0, 1.2)], .014, "chrome", 6)
         k.box((e * .645, 1.28, .82), (.016, .62, .92), "auto_top", bevel=.006); k.box((e * .655, 1.30, .84), (.008, .30, .44), "car_glass"); k.tube([(e * .52, 1.22, -.95), (e * .70, 1.28, -1.02)], .010, "chrome", 5); k.box((e * .72, 1.28, -1.03), (.11, .15, .03), "black", bevel=.014)
@@ -86,7 +97,6 @@ if group == "auto":
     i = len(k.f); k.x = T((0, .86, -1.41)); k.lathe([(.0, -.02), (.085, -.015), (.098, .0), (.10, .05)], "lamp", 18, "z"); k.tag(i, 0, HEAD); k.lathe([(.099, -.012), (.112, -.012), (.115, .06)], "chrome", 18, "z"); k.x = I4
     # Seats, handlebar, driver and passenger.
     k.box((0, .72, -.02), (.62, .10, .36), "rexine", bevel=.04); k.box((0, .50, -.02), (.5, .34, .3), "auto_body"); k.box((0, .72, .82), (1.16, .14, .5), "red_deep", bevel=.05); k.box((0, 1.02, 1.10), (1.16, .52, .12), "red_deep", bevel=.05); k.tube([(-.30, 1.04, -.66), (-.10, 1.02, -.74), (.10, 1.02, -.74), (.30, 1.04, -.66)], .018, "black", 7); k.tube([(0, 1.02, -.74), (0, .5, -.95)], .03, "black", 7)
-    person(k, (0, .80, .02), .08, "khaki", "khaki", ((-.28, 1.05, -.62), (.28, 1.05, -.62)), ((-.16, .42, -.46), (.16, .42, -.46)), ((-.18, .82, -.40), (.18, .82, -.40)), False); person(k, (.28, .82, .92), -.04, "cloth_" if False else "shirt", "denim", ((.16, .92, .55), (.40, .92, .55)), ((.18, .42, .42), (.38, .42, .42)), ((.18, .84, .46), (.38, .84, .46)), False)
     # Front fork, mudguard, wheels, bumpers, number plates, exhaust.
     k.lathe([(.275, -.075), (.275, .075)], "auto_body", 14, "x", (0, .235, -1.08), .2, pi - .2); k.tube([(-.07, .24, -1.08), (-.07, .62, -.98)], .02, "steel", 6); k.tube([(-.45, .36, -1.10), (-.30, .33, -1.40), (0, .33, -1.50), (.30, .33, -1.40), (.45, .36, -1.10)], .016, "chrome", 6); k.tube([(-.6, .40, 1.40), (.6, .40, 1.40)], .022, "chrome", 7); k.tube([(.35, .27, 1.1), (.35, .27, 1.42)], .022, "rust", 7)
     k.box((0, .62, 1.345), (.34, .17, .015), "cream"); k.wheel(.05, .235, -1.08, .235, .10, 0, 0, "steel", 20)
@@ -111,7 +121,8 @@ if group == "bike":
     k.tube([(-.36, .99, -.24), (-.20, 1.01, -.34), (0, .97, -.40), (.20, 1.01, -.34), (.36, .99, -.24)], .013, "black", 6)
     for e in (-1, 1): k.tube([(e * .22, 1.01, -.34), (e * .30, 1.18, -.38)], .007, "black", 5); k.box((e * .32, 1.20, -.38), (.13, .08, .02), "black", bevel=.015); c = LEFT if e < 0 else RIGHT; k.lampbox((e * .17, .86, -.52), (.09, .045, .05), c, "lens_amber"); k.lampbox((e * .15, .76, .82), (.09, .045, .05), c, "lens_amber"); k.tube([(e * .10, .33, .0), (e * .22, .32, .0)], .014, "black", 6)
     i = len(k.f); k.x = T((0, .88, -.55)); k.lathe([(0, -.015), (.075, -.01), (.085, .0)], "lamp", 16, "z"); k.tag(i, 0, HEAD); k.lathe([(.086, -.004), (.09, .02), (.06, .10), (0, .12)], "black", 16, "z"); k.x = I4; k.lampbox((0, .80, .85), (.13, .06, .03), TAIL, "lens_red"); k.box((0, .62, .88), (.22, .13, .01), "white_dirty")
-    person(k, (0, .90, .16), .13, "shirt", "denim", ((-.33, 1.02, -.24), (.33, 1.02, -.24)), ((-.20, .34, .02), (.20, .34, .02)), ((-.21, .78, -.27), (.21, .78, -.27)))
+    HX, HY, HZ = 0, 1.485, -.11; HR = [(.02, .150), (.07, .142), (.108, .115), (.130, .07), (.137, .02), (.134, -.04), (.122, -.085)]
+    k.grid([[(HX + r * .93 * math.cos(a), HY + y - .02 * max(0, -math.sin(a)) * (y < 0), HZ + r * 1.08 * math.sin(a)) for a in np.linspace(0, 2 * pi, 21)[:-1]] for r, y in HR], "helmet", wrap=True); k.poly([(HX + .02 * math.cos(a), HY + .15, HZ + .02 * math.sin(a)) for a in np.linspace(2 * pi, 0, 9)[:-1]], "helmet"); k.box((HX, HY - .015, HZ - .150), (.20, .02, .07), "black", bevel=.008)
     done([k.obj("parts", 40)], "bike", .7)
 
 if group == "truck":
@@ -165,8 +176,7 @@ if group == "tractor":
         i = len(k.f); k.x = T((e * .16, 1.02, -1.64)); k.lathe([(0, -.012), (.062, -.008), (.07, .0)], "lamp", 14, "z"); k.tag(i, 0, HEAD); k.x = I4; k.lampbox((e * .72, 1.50, .55), (.12, .06, .06), LEFT if e < 0 else RIGHT, "lens_amber"); k.lampbox((e * .72, 1.18, 1.66), (.12, .10, .03), TAIL, "lens_red"); k.box((e * .40, .70, .10), (.34, .03, .5), "steel")
         for q in range(5): k.tube([(e * .305, .92 + q * .06, -.95), (e * .305, .92 + q * .06, -.55)], .008, "under", 4)
     k.tube([(.20, 1.3, -.95), (.20, 1.95, -.95), (.20, 2.0, -.99)], .032, "rust", 9); k.tube([(-.15, 1.3, -.75), (-.15, 1.55, -.75)], .05, "black", 9); k.tube([(0, 1.30, -.30), (0, 1.42, -.02)], .02, "black", 6); k.x = T((0, 1.43, 0), (1.05, 0, 0)); k.torus(.20, .014, "black", 22, 6); k.box((0, 0, 0), (.38, .03, .02), "black"); k.x = I4
-    k.box((0, 1.08, .62), (.46, .08, .42), "rexine", bevel=.03); k.box((0, 1.28, .82), (.46, .32, .07), "rexine", bevel=.03); k.tube([(-.42, 1.0, 1.05), (-.42, 2.0, 1.0), (.42, 2.0, 1.0), (.42, 1.0, 1.05)], .03, "black", 8); person(k, (0, 1.16, .60), .10, "cream", "khaki", ((-.18, 1.45, .06), (.18, 1.45, .06)), ((-.24, .76, .06), (.24, .76, .06)), ((-.24, 1.12, .12), (.24, 1.12, .12)), False)
-    k.sphere((0, 1.945, .49), (.13, .085, .13), "red_deep", 14, 8)
+    k.box((0, 1.08, .62), (.46, .08, .42), "rexine", bevel=.03); k.box((0, 1.28, .82), (.46, .32, .07), "rexine", bevel=.03); k.tube([(-.42, 1.0, 1.05), (-.42, 2.0, 1.0), (.42, 2.0, 1.0), (.42, 1.0, 1.05)], .03, "black", 8)
     for e in (-1, 1):
         k.truckwheel(e * .58, .36, -1.25, .36, .17, 0, True, False, "cream", 22); k.truckwheel(e * .70, .68, .88, .68, .36, 1, False, False, "cream", 30); i = len(k.f)
         for q in range(18): a = 2 * pi * q / 18; k.x = T((e * .70, .68, .88)) @ Matrix.Rotation(a, 4, "X"); [k.box((s * .085, .685, s * .03), (.17, .035, .035), "tyre", rot=(0, s * .5, 0)) for s in (-1, 1)]

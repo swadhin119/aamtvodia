@@ -142,34 +142,28 @@ void fragment() {
 	BACKLIGHT = a.rgb * vec3(0.35, 0.38, 0.12) * ao;
 }
 "
-const PERSON := COMMON + "
-uniform bool walks = true;
-varying vec3 tint;
-void vertex() {
-	// Baked by tools/mk.py: sRGB base colour in UV and UV2.x, dye amount in UV2.y (V is flipped by glTF).
-	vec3 base = pow(vec3(UV.x, 1.0 - UV.y, UV2.x), vec3(2.2));
-	base = mix(vec3(dot(base, vec3(0.33))), base, 0.45) * 1.15;
-	vec3 dye = mix(vec3(dot(COLOR.rgb, vec3(0.33))), COLOR.rgb, 0.5) * 0.8;
-	tint = mix(base, base * (0.12 + dye), 1.0 - UV2.y);
-	if (walks) {
-		// Pedestrians pace a long narrow oval on the pavement; legs and arms swing from the hips.
-		float seed = fract(dot(MODEL_MATRIX[3].xz, vec2(0.371, 0.713)));
-		float a = TIME * (0.16 + 0.05 * seed) + seed * 6.28;
-		float step_ = sin(TIME * 7.4 + seed * 40.0) * sign(VERTEX.x);
-		VERTEX.z += step_ * 0.30 * max(0.0, 0.95 - VERTEX.y) * step(VERTEX.y, 0.95);
-		VERTEX.z -= step_ * 0.35 * max(0.0, 1.4 - VERTEX.y) * step(0.17, abs(VERTEX.x)) * step(0.84, VERTEX.y);
-		vec2 d = normalize(vec2(-0.5 * sin(a), 7.0 * cos(a)));
-		mat2 r = mat2(vec2(-d.y, d.x), vec2(-d.x, -d.y));
-		VERTEX.xz = r * VERTEX.xz + vec2(0.5 * cos(a), 7.0 * sin(a)); NORMAL.xz = r * NORMAL.xz;
-	}
-}
-void fragment() { ALBEDO = tint; ROUGHNESS = 0.85; }
-"
 ## Merged plain parts: colour in vertex colours, roughness and metalness in UV2.
 const PLAIN := COMMON + "
 varying vec3 tint;
 void vertex() { tint = COLOR.rgb; }
-void fragment() { ALBEDO = tint; ROUGHNESS = UV2.x; METALLIC = 1.0 - UV2.y; }
+void fragment() { ALBEDO = tint; ROUGHNESS = UV2.x; float metal = 1.0 - UV2.y; METALLIC = metal > 0.97 ? 1.0 : metal * 0.6; }
+"
+## Bus interior: the same, plus the fine structure of cloth, leather and vinyl picked by the colour's alpha.
+const INTERIOR := COMMON + "
+uniform sampler2D detail : filter_linear_mipmap_anisotropic, repeat_enable;
+varying vec3 tint; varying flat float code; varying vec3 op; varying vec3 on;
+void vertex() { tint = COLOR.rgb; code = (1.0 - COLOR.a) * 10.0; op = VERTEX; on = NORMAL; }
+void fragment() {
+	vec3 a = abs(on); vec2 q = a.x > a.y && a.x > a.z ? op.zy : a.y > a.z ? op.xz : op.xy;
+	int c = int(round(code)); float d = 0.5, k = 0.0; vec3 col = tint;
+	if (c == 1 || c == 5) { d = texture(detail, q * 3.2).r; k = 0.5; }
+	else if (c == 2) { d = texture(detail, q * 3.6).g; k = 0.55; }
+	else if (c == 3) { d = texture(detail, q * 1.5).b; k = 1.5; }
+	else if (c == 4) { float j = smoothstep(0.42, 0.60, texture(detail, q * 2.1).a); d = texture(detail, q * 4.0).r; k = 0.6; col = mix(col, col * vec3(2.7, 2.3, 1.75), j); }
+	ALBEDO = col * (1.0 + (d - 0.5) * k); ROUGHNESS = clamp(UV2.x - (d - 0.5) * 0.25, 0.05, 1.0); METALLIC = 1.0 - UV2.y; SPECULAR = 0.4;
+	// Daylight bounced around by the pale walls, which nothing else provides here.
+	EMISSION = ALBEDO * (vec3(0.80, 0.83, 0.86) * (1.0 - 0.94 * night) + (c == 5 ? vec3(0.45, 0.36, 0.28) * (1.0 - night) : vec3(0.0)));
+}
 "
 const WATER := COMMON + "
 void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; TANGENT = vec3(1.0, 0.0, 0.0); BINORMAL = vec3(0.0, 0.0, 1.0); }
@@ -276,12 +270,14 @@ void vertex() {
 }
 void fragment() {
 	float dust = smoothstep(1.4, 0.2, op.y) * grime * (0.4 + texture(noise_tex, op.zy * 0.8).r) * (1.0 - 0.6 * wetness);
-	ALBEDO = mix(tint, vec3(0.20, 0.165, 0.125), clamp(dust, 0.0, 0.7)); METALLIC = (1.0 - UV2.y) * (1.0 - dust); ROUGHNESS = clamp(UV2.x + dust * 0.6, 0.0, 1.0);
+	ALBEDO = mix(tint, vec3(0.20, 0.165, 0.125), clamp(dust, 0.0, 0.7)); float metal = 1.0 - UV2.y; METALLIC = (metal > 0.97 ? 1.0 : metal * 0.65) * (1.0 - dust); ROUGHNESS = clamp(UV2.x + dust * 0.6, 0.0, 1.0);
 	float lit = code.y < 0.1 ? 0.0 : code.y < 0.3 ? 4.0 * smoothstep(0.15, 0.6, night) + 0.05 : code.y < 0.5 ? 0.5 * smoothstep(0.15, 0.6, night) + 3.5 * brake : code.y < 0.7 ? blink.x * 3.5 : blink.y * 3.5;
 	EMISSION = (code.y < 0.3 ? vec3(1.0, 0.92, 0.78) : code.y < 0.5 ? vec3(1.0, 0.03, 0.015) : vec3(1.0, 0.36, 0.02)) * lit;
 }
 "
 const VEH_BODY := COMMON + VEH + "
+render_mode cull_disabled;
+uniform float open = 0.0; // 1 = near: the panes are left out here and drawn by VEH_GLASS
 uniform sampler2D mask : filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D lamp : filter_linear_mipmap, repeat_disable;
 uniform sampler2D nrm : filter_linear_mipmap_anisotropic, repeat_disable;
@@ -290,7 +286,7 @@ varying float ao;
 void vertex() { op = VERTEX; ao = COLOR.r; }
 void fragment() {
 	vec4 m = texture(mask, UV); vec3 l = texture(lamp, UV).rgb; vec3 n = texture(nrm, UV).rgb;
-	if (m.a < 0.5) { discard; }
+	if (m.a < 0.5 || (open > 0.5 && m.r > 0.5 && !coach)) { discard; }
 	float glass = m.r, trim = m.g, chrome = m.b, stripe = 0.0;
 	if (coach) {
 		stripe = smoothstep(0.35, 0.65, m.g); trim = max(m.b * (1.0 - m.g), glass); chrome = l.b;
@@ -313,6 +309,19 @@ void fragment() {
 	NORMAL_MAP = vec3(n.rg, 1.0); NORMAL_MAP_DEPTH = 0.9; AO = mix(0.4, 1.0, ao); AO_LIGHT_AFFECT = 0.3;
 	float dark = smoothstep(0.15, 0.6, night);
 	EMISSION = vec3(1.0, 0.94, 0.82) * l.r * (0.04 + 4.5 * dark * step(op.z, 0.0)) + vec3(1.0, 0.025, 0.012) * l.g * (0.45 * dark + 3.2 * brake) + vec3(1.0, 0.36, 0.02) * l.b * 3.5 * (op.x < 0.0 ? blink.x : blink.y);
+	if (!FRONT_FACING) { // Lining of doors and roof, seen through the glass.
+		ALBEDO = mix(vec3(0.05), vec3(0.34, 0.33, 0.31), smoothstep(1.15, 1.4, op.y)) * mix(0.5, 1.0, ao); METALLIC = 0.0; ROUGHNESS = 0.9; SPECULAR = 0.2; CLEARCOAT = 0.0; EMISSION = vec3(0.0); NORMAL_MAP_DEPTH = 0.0;
+	}
+}
+"
+## The panes of a near car: tinted, clearer straight on, mirror-like at a grazing angle.
+const VEH_GLASS := COMMON + "
+render_mode depth_draw_never;
+uniform sampler2D mask : filter_linear_mipmap_anisotropic, repeat_disable;
+void fragment() {
+	vec4 m = texture(mask, UV); if (m.r <= 0.5 || m.a < 0.5) { discard; }
+	float f = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	ALBEDO = vec3(0.02, 0.028, 0.028); ROUGHNESS = 0.04; METALLIC = 0.0; SPECULAR = 0.9; ALPHA = mix(0.34, 0.92, f);
 }
 "
 const POOL := COMMON + "
@@ -415,9 +424,16 @@ static func _make(n: String) -> Material:
 		"leaf_palm": return shader(LEAF, {"alb": tex("leaf_palm"), "crown": 6.5})
 		"leaf_grass": return shader(LEAF, {"alb": tex("leaf_grass"), "crown": -0.5, "sway": 2.0})
 		"flat": return shader(PLAIN)
+		"interior": return shader(INTERIOR, {"detail": tex("interior")})
+		"clear_glass":
+			var g := std(Color(0.75, 0.82, 0.82, 0.10), 0.04)
+			g.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			g.vertex_color_use_as_albedo = false
+			g.cull_mode = BaseMaterial3D.CULL_DISABLED
+			return g
+		"veh_glass": return shader(VEH_GLASS, {"mask": tex("veh_mask")})
 		"veh": return shader(VEH_BODY, {"mask": tex("veh_mask"), "lamp": tex("veh_lamp"), "nrm": tex("veh_n")})
 		"traffic_bus": return shader(VEH_BODY, {"mask": tex("bus_mask"), "lamp": tex("bus_lamp"), "nrm": tex("bus_n"), "coach": true})
-		"person": return shader(PERSON)
 		"pool": return shader(POOL)
 		"pothole": return shader(POTHOLE)
 		"shoulder": return shader(ROAD, {"alb": tex("verge"), "nrm": tex("dirt_n"), "tile": 3.0, "rough": 0.95, "gain": 1.0})
@@ -441,6 +457,7 @@ static func _make(n: String) -> Material:
 			var g := std(Color.WHITE, 0.35, 0.0, 0.0, n)
 			g.vertex_color_use_as_albedo = false
 			if n == "gauges":
+				g.albedo_color = Color(0.3, 0.3, 0.3)
 				g.emission_enabled = true
 				g.emission_texture = tex(n)
 				g.emission_energy_multiplier = 0.9
@@ -462,6 +479,7 @@ static func meshes(n: String) -> Array[Mesh]:
 	var s: Node = (load("res://assets/models/%s.glb" % n) as PackedScene).instantiate()
 	for mi: MeshInstance3D in s.find_children("*", "MeshInstance3D", true, false):
 		out.append(dress(mi.mesh))
+		mi.mesh.resource_name = mi.name
 	s.free()
 	return out
 

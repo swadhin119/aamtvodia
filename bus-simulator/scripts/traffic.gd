@@ -23,6 +23,8 @@ const PAINTS := ["d9dad8", "a9adb0", "5c6063", "d4d5d2", "5a1613", "1f2c44", "2a
 const FLEET := {"truck": ["8a4a17", "24456b", "7a1f16", "8d6b1d"], "traffic_bus": ["c9c6bc", "3c5a78", "8a8f92", "6d2a22"], "tractor": ["8e1d14", "1d4f86", "2c5a2a"]}
 const LOOPS := {"car_sedan": ["car_petrol", 0.8], "car_hatch": ["car_petrol", 0.9], "car_suv": ["car_petrol", 0.72], "auto": ["auto", 0.8], "bike": ["bike", 0.75], "truck": ["truck", 0.8], "tractor": ["tractor", 0.8], "traffic_bus": ["truck", 0.95]}
 
+const GLASS_NEAR := 45.0  # Closer than this one can look into a car.
+
 class Car:
 	var body: AnimatableBody3D
 	var kind: String
@@ -53,9 +55,12 @@ class Car:
 	var brake := 0.0
 	var wait := 0.0           # Time spent behind something slower
 	var passing: Car = null
+	var panes := -1      # Index in mats of the body paint, for vehicles with see-through glass.
+	var open := false
 	var over := 0.0
 	var clock := 0.0
 	var lean := 0.0
+	var crew: Array = []      # [seat, figure, pose, seed], drawn by Crowd
 
 var world: BusWorld
 var bus: BusController
@@ -65,6 +70,7 @@ var _voices := []   # [player, car, level]
 var _honks: Array[AudioStreamPlayer3D] = []
 var _honk_wait := 4.0
 var _rng := RandomNumberGenerator.new()
+var _look := RandomNumberGenerator.new()  # Dirt and paint; kept apart so that models do not change the traffic.
 
 func setup(p_world: BusWorld, p_bus: BusController, count: int) -> void:
 	world = p_world
@@ -167,7 +173,7 @@ func _physics_process(delta: float) -> void:
 		if not car.active:
 			continue
 		var away := car.pos.distance_to(here)
-		if away > FAR or (car.stuck > 14.0 and away > 45.0):
+		if away > FAR or (car.stuck > 14.0 and away > 45.0) or car.stuck > (13.0 if away < 25.0 and absf(bus.current_speed_kmh) < 1.0 else 30.0):   # The last one: a knot around the bus that nobody can untie.
 			_park(car)
 			continue
 		if car.path.size() - car.seg < 12:
@@ -314,6 +320,11 @@ func _clear(car: Car, need: float, moving: bool) -> bool:
 func _show(car: Car, away: float, delta: float) -> void:
 	if away > 120.0 and (Engine.get_physics_frames() + int(car.clock * 8.0)) % 4 != 0:
 		return
+	if car.panes >= 0 and car.open != (away < GLASS_NEAR):
+		car.open = not car.open
+		var skin := car.mats[car.panes]
+		skin.set_shader_parameter("open", float(car.open))
+		skin.next_pass = Mats.get_mat("veh_glass") if car.open else null
 	var side := car.turn if car.turn != 0 else car.signal_to
 	var on := side != 0 and fmod(Time.get_ticks_msec() * 0.001 + car.clock, 0.74) < 0.40
 	var blink := Vector2(float(on and side < 0), float(on and side > 0))
@@ -409,6 +420,27 @@ func clear_near(p: Vector3) -> void:
 		if car.active and car.pos.distance_to(Vector2(p.x, p.z)) < 28.0:
 			_park(car)
 
+## Who sits in the vehicle. The point is the floor below the hips.
+func _crew(car: Car, i: int) -> void:
+	var who := i * 0.618
+	match car.kind:
+		"bike":
+			car.crew = [[Vector3(0, 0, 0.16), [2, 1, 0, 2][i % 4], People.RIDE_BIKE, fmod(who, 1.0)]]
+			if i % 3 == 1:
+				car.crew.append([Vector3(0, 0, 0.52), [7, 6, 1][i % 3], People.PILLION, fmod(who + 0.4, 1.0)])
+		"auto":
+			car.crew = [[Vector3(0, 0, 0.02), 0, People.DRIVE_AUTO, 0.2], [Vector3(0.29, 0.33, 0.86), [5, 1, 6][i % 3], People.SIT[0], fmod(who, 1.0)]]
+			if i % 2 == 0:
+				car.crew.append([Vector3(-0.27, 0.33, 0.86), [7, 3][i % 2], People.SIT[1], fmod(who + 0.3, 1.0)])
+		"tractor":
+			car.crew = [[Vector3(0, 0, 0.60), 3, People.DRIVE_TRACTOR, 0.4]]
+		"car_sedan", "car_hatch", "car_suv":
+			var z: float = {"car_sedan": 0.16, "car_hatch": 0.10, "car_suv": 0.10}[car.kind]
+			var y: float = {"car_sedan": 0.24, "car_hatch": 0.29, "car_suv": 0.42}[car.kind]
+			car.crew = [[Vector3(0.37, y, z), [1, 4, 0, 7, 2][i % 5], People.DRIVE_CAR, fmod(who, 1.0)]]
+			if i % 2 == 0:
+				car.crew.append([Vector3(-0.37, y - 0.20, z + 0.02), [5, 6, 3][i % 3], People.SIT[0], fmod(who + 0.3, 1.0)])
+
 func _make_car(car: Car, i: int) -> AnimatableBody3D:
 	var s: Array = SPEC[car.kind]
 	var body := AnimatableBody3D.new()
@@ -419,6 +451,7 @@ func _make_car(car: Car, i: int) -> AnimatableBody3D:
 	col.shape = shape
 	col.position.y = 0.45 + shape.size.y * 0.5
 	body.add_child(col)
+	_crew(car, i)
 	var paint := Color(FLEET[car.kind][i % FLEET[car.kind].size()] if car.kind in FLEET else PAINTS[(i * 7) % PAINTS.size()])
 	var z: Array = s[5]
 	var r: Array = s[6]
@@ -426,12 +459,19 @@ func _make_car(car: Car, i: int) -> AnimatableBody3D:
 		var mi := MeshInstance3D.new()
 		mi.mesh = model
 		body.add_child(mi)
+		if model.resource_name.begins_with("inside"):
+			mi.visibility_range_end = GLASS_NEAR + 6.0
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		for k in model.get_surface_count():
 			var n := model.surface_get_material(k).resource_name
+			if n == "clear_glass":
+				continue
+			if n == "veh":
+				car.panes = car.mats.size()
 			var m: ShaderMaterial = Mats.shader(Mats.VEH_PARTS) if n == "flat" else Mats.get_mat(n).duplicate()
 			m.set_shader_parameter("paint", paint)
-			m.set_shader_parameter("grime", _rng.randf_range(0.15, 0.5) + (0.3 if car.kind in ["truck", "tractor"] else 0.0))
-			m.set_shader_parameter("flake", _rng.randf_range(0.0, 0.7))
+			m.set_shader_parameter("grime", _look.randf_range(0.15, 0.5) + (0.3 if car.kind in ["truck", "tractor"] else 0.0))
+			m.set_shader_parameter("flake", _look.randf_range(0.0, 0.7))
 			m.set_shader_parameter("wheel_z", Vector4(z[0], z[1], z[-1], 0.0))
 			m.set_shader_parameter("wheel_r", Vector4(r[0], r[1], r[-1], 1.0))
 			mi.set_surface_override_material(k, m)

@@ -12,6 +12,9 @@ const AXLES := [-3.4, 2.95, 4.2]
 const MAX_STEER := deg_to_rad(40.0)
 const GRAVITY := 9.81
 const EYE := Vector3(0.62, 2.16, -4.33)
+const DRIVER := Vector3(0.62, 0.84, -4.18)
+const SEATS := 40
+const DOOR := Vector3(-1.25, 0.35, -4.95)
 
 @export var max_speed_kmh: float = 80.0
 @export var empty_mass: float = 12800.0
@@ -51,7 +54,9 @@ var _spots: Array[Light3D] = []
 var _cabin_light: OmniLight3D
 var _dash_light: OmniLight3D
 var _beam: MeshInstance3D
-var _riders: MultiMeshInstance3D
+var _riders: Array[MultiMeshInstance3D] = []
+var _driver: MultiMeshInstance3D
+var _close := true
 var _board: Label3D
 var _probe: ReflectionProbe
 var audio: BusAudio
@@ -136,13 +141,14 @@ func set_headlights(on: bool) -> void:
 ## The lamp overhead is on with the headlights. By day it only stands in for light bouncing around the cabin.
 func _light_cabin() -> void:
 	_cabin_light.visible = headlights or inside
-	_cabin_light.light_energy = 0.7 if headlights else 1.1
+	_cabin_light.light_energy = 0.7 if headlights else 0.25
 	_cabin_light.light_color = Color(1.0, 0.88, 0.7) if headlights else Color(0.95, 0.97, 1.0)
 
 func set_inside(on: bool) -> void:
 	inside = on
 	_light_cabin()
 	_cockpit.visible = on
+	_driver.visible = not on
 	_dash_light.visible = on
 	if nav:
 		nav.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
@@ -171,7 +177,33 @@ func mass() -> float:
 
 func set_riders(n: int) -> void:
 	riders = n
-	_riders.multimesh.visible_instance_count = clampi(n, 0, _riders.multimesh.instance_count)
+	var bufs: Array[PackedFloat32Array] = []
+	for k in People.KINDS:
+		bufs.append(PackedFloat32Array())
+	for i in clampi(n, 0, SEATS):
+		var at := (i * 17) % SEATS
+		var kind := (i * 5 + 2) % People.KINDS
+		var pose: int = People.SIT[(i / 3) % 2]
+		People.put(bufs[kind], Transform3D(Basis.IDENTITY, seat(at)), People.colour(kind, fmod(i * 0.618 + 0.07, 1.0)), pose, pose + 1.0, -0.01 - fmod(i * 0.37, 1.0), kind)
+	for k in People.KINDS:
+		People.fill(_riders[k], bufs[k])
+
+## Floor point under the hips of a passenger.
+static func seat(i: int) -> Vector3:
+	return Vector3([-0.96, -0.50, 0.50, 0.96][i % 4], 0.86, -2.93 + (i / 4) * 0.87)
+
+## Detailed figures only while the camera is close.
+func _watch_riders() -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var near := inside or cam.global_position.distance_to(global_position) < 9.0
+	if near == _close:
+		return
+	_close = near
+	for k in People.KINDS:
+		_riders[k].multimesh.mesh = People.mesh(k, near)
+	_driver.multimesh.mesh = People.mesh(0, near)
 
 func set_board(text: String) -> void:
 	_board.text = text.to_upper()
@@ -340,6 +372,7 @@ func _suspend(delta: float, accel: float, lateral: float) -> void:
 		w[0].position.y = lerpf(w[0].position.y, clampf(world.wheel_height(p.x, p.z) - _smooth_y, -0.16, 0.16) + 0.5, 1.0 - exp(-30.0 * delta))
 
 func _update_visuals(delta: float, v: float) -> void:
+	_watch_riders()
 	for w: Array in _wheels:
 		w[1].rotate_object_local(Vector3.RIGHT, -v * delta / 0.5)
 		if w[4]:
@@ -384,6 +417,10 @@ func _model(n: String) -> Node3D:
 	for mi: MeshInstance3D in s.find_children("*", "MeshInstance3D", true, false):
 		if mi.name != "shell":
 			Mats.dress(mi.mesh)
+			if n in ["bus_cabin", "bus_cockpit"]:
+				for i in mi.mesh.get_surface_count():
+					if mi.mesh.surface_get_material(i).resource_name == "flat":
+						mi.set_surface_override_material(i, Mats.get_mat("interior"))
 	return s
 
 func _build() -> void:
@@ -463,20 +500,12 @@ func _build() -> void:
 	_board.rotation = Vector3(-0.22, PI, 0)
 	_body.add_child(_board)
 
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
-	mm.mesh = _sitting()
-	mm.instance_count = 40
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 9
-	for i in 40:
-		var at := (i * 17) % 40
-		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * rng.randf_range(0.92, 1.0)), Vector3([-0.96, -0.50, 0.50, 0.96][at % 4], 0.84, -2.93 + (at / 4) * 0.87)))
-		mm.set_instance_color(i, Color.from_hsv(rng.randf(), 0.6, 0.8))
-	_riders = MultiMeshInstance3D.new()
-	_riders.multimesh = mm
-	_body.add_child(_riders)
+	for k in People.KINDS:
+		_riders.append(People.holder(k, true, _body))
+	_driver = People.holder(0, true, _body)
+	var crew := PackedFloat32Array()
+	People.put(crew, Transform3D(Basis.IDENTITY, DRIVER), Color("a8946a", 0.5), People.DRIVE_BUS, People.DRIVE_BUS, 0.0, 0)
+	People.fill(_driver, crew)
 	set_riders(0)
 
 	for s: float in [-1.0, 1.0]:
@@ -528,16 +557,6 @@ func _build() -> void:
 	# The bus must not appear inside its own reflection.
 	for g: VisualInstance3D in find_children("*", "GeometryInstance3D", true, false):
 		g.layers = 2
-
-func _sitting() -> Mesh:
-	var m: Mesh = Mats.mesh("person_sit").duplicate()
-	for i in m.get_surface_count():
-		var mat: Material = m.surface_get_material(i)
-		if mat is ShaderMaterial:
-			mat = mat.duplicate()
-			(mat as ShaderMaterial).set_shader_parameter("walks", false)
-			m.surface_set_material(i, mat)
-	return m
 
 func attach_nav(vp: SubViewport) -> void:
 	nav = vp
