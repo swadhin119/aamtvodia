@@ -1,11 +1,11 @@
 class_name BusAudio
 extends Node3D
-## Everything the player's bus is heard doing. Engine loops recorded at five speeds, light and full
-## load, are cross-faded by rpm; the rest follows speed, surface, air pressure and suspension.
+## Everything the player's bus is heard doing. Engine loops at five speeds, light and full load, made
+## from a parked coach recording, are cross-faded by rpm; the rest follows speed, surface, air pressure and suspension.
 
 const POINTS := [650.0, 950.0, 1300.0, 1700.0, 2150.0]
 const HORNS := ["horn_air", "horn_electric", "horn_low", "horn_melody"]
-const MIX := {"brake_apply": 0.35, "brake_release": 0.75, "air_purge": 0.7, "indicator_on": 0.45, "indicator_off": 0.4, "door_open": 0.8, "door_close": 0.85, "thump": 0.7, "crash": 1.0, "shift": 0.45, "turbo_release": 0.42, "creak": 0.22}
+const MIX := {"brake_apply": 0.35, "brake_release": 0.6, "air_purge": 0.4, "indicator_on": 0.45, "indicator_off": 0.4, "door_open": 0.5, "door_close": 0.5, "thump": 0.7, "crash": 0.8, "shift": 0.45, "turbo_release": 0.42, "creak": 0.25}
 
 var bus: BusController
 var horn_kind := 0
@@ -120,7 +120,7 @@ func _process(delta: float) -> void:
 	while i < POINTS.size() - 2 and r > POINTS[i + 1]:
 		i += 1
 	var x := clampf(log(r / POINTS[i]) / log(POINTS[i + 1] / POINTS[i]), 0.0, 1.0)
-	var loud := _gain * lerpf(0.42, 0.72, clampf((r - 650.0) / 1600.0, 0.0, 1.0))
+	var loud := _gain * lerpf(0.66, 1.2, clampf((r - 650.0) / 1600.0, 0.0, 1.0))
 	for k in POINTS.size():
 		var w := cos(x * PI * 0.5) if k == i else sin(x * PI * 0.5) if k == i + 1 else 0.0
 		var pitch: float = r / POINTS[k]

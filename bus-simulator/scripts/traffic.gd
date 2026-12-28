@@ -368,7 +368,7 @@ func _sound(delta: float) -> void:
 		var g := car.speed / 4.6
 		var rev := 0.72 + (0.55 * fmod(g, 1.0) + 0.12 * minf(floorf(g), 3.0) if car.speed > 0.4 else 0.0)
 		v[3] = lerpf(v[3], rev, 1.0 - exp(-6.0 * delta))
-		Sounds.level(v[0], v[2] * (0.30 + 0.30 * clampf(car.speed / 12.0, 0.0, 1.0)), LOOPS[car.kind][1] * v[3] * 343.0 / (343.0 - closing))
+		Sounds.level(v[0], v[2] * (0.30 + 0.30 * clampf(car.speed / 12.0, 0.0, 1.0)) * (1.7 if car.kind in ["truck", "tractor", "traffic_bus", "bike"] else 1.0), LOOPS[car.kind][1] * v[3] * 343.0 / (343.0 - closing))
 	_honk_wait -= delta
 	if _honk_wait <= 0.0:
 		_honk_wait = _rng.randf_range(3.0, 11.0)

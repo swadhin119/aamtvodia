@@ -127,14 +127,21 @@ func set_headlights(on: bool) -> void:
 	headlights = on
 	for s in _spots:
 		s.visible = on
-	_cabin_light.visible = on
+	_light_cabin()
 	_beam.visible = on
 	for m in _paint:
 		m.set_shader_parameter("head", 1.0 if on else 0.0)
 		m.set_shader_parameter("cabin", 1.0 if on else 0.0)
 
+## The lamp overhead is on with the headlights. By day it only stands in for light bouncing around the cabin.
+func _light_cabin() -> void:
+	_cabin_light.visible = headlights or inside
+	_cabin_light.light_energy = 0.7 if headlights else 1.1
+	_cabin_light.light_color = Color(1.0, 0.88, 0.7) if headlights else Color(0.95, 0.97, 1.0)
+
 func set_inside(on: bool) -> void:
 	inside = on
+	_light_cabin()
 	_cockpit.visible = on
 	_dash_light.visible = on
 	if nav:
@@ -495,8 +502,8 @@ func _build() -> void:
 	_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_beam.visible = false
 	_cabin_light = OmniLight3D.new()
-	_cabin_light.position = Vector3(0, 2.75, 0.6)
-	_cabin_light.omni_range = 6.5
+	_cabin_light.position = Vector3(0, 2.45, -1.2)
+	_cabin_light.omni_range = 9.0
 	_cabin_light.light_energy = 0.7
 	_cabin_light.light_color = Color(1.0, 0.88, 0.7)
 	_cabin_light.visible = false

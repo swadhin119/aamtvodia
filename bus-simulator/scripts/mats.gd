@@ -68,7 +68,7 @@ void fragment() {
 	float steep = smoothstep(0.80, 0.62, wn.y + (n - 0.5) * 0.3);
 	float high = smoothstep(150.0, 230.0, wp.y + (n - 0.5) * 120.0);
 	vec3 g = mix(texture(grass, wp.xz / 5.0).rgb, texture(grass, wp.xz / 37.0).rgb, 0.45) * (0.7 + 0.6 * n);
-	g = mix(vec3(dot(g, vec3(0.3, 0.6, 0.1))), g, 0.9);
+	g = mix(vec3(dot(g, vec3(0.3, 0.6, 0.1))), g, 0.74);
 	g = mix(g, texture(verge, wp.xz / 6.0).rgb * vec3(0.95, 0.92, 0.8), smoothstep(0.46, 0.66, m * 0.6 + n * 0.5) * 0.85); // Bare, sun-dried patches.
 	g = mix(g, g * vec3(0.62, 0.78, 0.6), smoothstep(-700.0, -1200.0, wp.z));
 	vec3 r = mix(texture(rock, wp.xz / 23.0).rgb, texture(rock, vec2(wp.x + wp.z, wp.y * 1.4) / 31.0).rgb, 0.6) * (0.85 + 0.7 * m);
@@ -132,6 +132,9 @@ void vertex() {
 void fragment() {
 	vec4 a = texture(alb, UV);
 	if (a.a < 0.42) { discard; }
+	// Leaves between the chase camera and the bus thin out instead of hiding it.
+	float open_ = (1.0 - smoothstep(9.0, 13.0, -VERTEX.z)) * (1.0 - smoothstep(0.26, 0.40, distance(SCREEN_UV, vec2(0.5, 0.45))));
+	if (!IN_SHADOW_PASS && crown > 1.5 && open_ > fract(52.9829 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711, 0.00584)))) * 0.95 + 0.05) { discard; }
 	NORMAL = normalize(FRONT_FACING ? NORMAL : -NORMAL);
 	float v = texture(noise_tex, wp.xz / 47.0).g;
 	vec3 g = a.rgb * tint; g = mix(vec3(dot(g, vec3(0.3, 0.6, 0.1))), g, 0.9);
@@ -145,7 +148,7 @@ varying vec3 tint;
 void vertex() {
 	// Baked by tools/mk.py: sRGB base colour in UV and UV2.x, dye amount in UV2.y (V is flipped by glTF).
 	vec3 base = pow(vec3(UV.x, 1.0 - UV.y, UV2.x), vec3(2.2));
-	base = mix(vec3(dot(base, vec3(0.33))), base, 0.72);
+	base = mix(vec3(dot(base, vec3(0.33))), base, 0.45) * 1.15;
 	vec3 dye = mix(vec3(dot(COLOR.rgb, vec3(0.33))), COLOR.rgb, 0.5) * 0.8;
 	tint = mix(base, base * (0.12 + dye), 1.0 - UV2.y);
 	if (walks) {
