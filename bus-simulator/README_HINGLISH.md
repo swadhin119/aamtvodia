@@ -14,6 +14,13 @@ Godot 4.8 (Standard) + GDScript, Android ke liye.
 - Multiplayer: 8 log tak ek hi map par, ek hi Wi-Fi/hotspot se ya internet room code se
 - English / Hindi, graphics Low / Medium / High / Ultra, FPS counter
 
+## Naya kya hai, kahan milega
+- Update ke baad `What's new` page khud khulta hai (home screen par laal button bhi hai): har naye feature ka seedha button.
+- Garage mein har bus bina paise ke dekho aur `Test drive (free)` karo. Kharidne ke liye `Buy`, ya loan par Career > Bus market.
+- Parcel ab missions mein bhi hain: 3 parcel, ₹30 har ek.
+- Free Drive mein full map > `Nearest fuel station` se paas ke pump ka route.
+- Version number home screen par upar baayein likha hai.
+
 ## Controls
 | Phone | PC |
 |---|---|
@@ -44,7 +51,7 @@ Menu > Career. Ek shift = ek line par shuru se aakhir tak, har stop par passenge
 - Mausam har shift par badalta hai. Beech mein chhodne par us shift ka kiraya nahi milta.
 
 ### Multiplayer Career
-Menu > Multiplayer > `Mode: Career`, phir room banao. Host `Start shift` dabakar apni khuli hui line chunta hai; sab us line par ek ke peeche ek lagte hain. Har player ke apne passengers aur apni kamai hoti hai, jo uske apne career mein judti hai. Upar baayein live table dikhta hai. Jab sab pahunch jayein to sabko team bonus milta hai (15 %, team level ke saath 35 % tak). Host chala jaye to shift akele poori ho sakti hai. Sabke paas v0.9.0 hona chahiye.
+Menu > Multiplayer > `Mode: Career`, phir room banao. Host `Start shift` dabakar apni khuli hui line chunta hai; sab us line par ek ke peeche ek lagte hain. Har player ke apne passengers aur apni kamai hoti hai, jo uske apne career mein judti hai. Upar baayein live table dikhta hai. Jab sab pahunch jayein to sabko team bonus milta hai (15 %, team level ke saath 35 % tak). Host chala jaye to shift akele poori ho sakti hai. Sabke paas v0.9.1 hona chahiye.
 
 ## Multiplayer
 1. Menu > Multiplayer, apna naam likho.

@@ -4,6 +4,9 @@ extends Node3D
 
 enum Stage {MENU, FREE, TO_START, BOARDING, DRIVING, ALIGHTING, DONE, LINE}
 
+const MISSION_PARCELS := 3
+const MISSION_FEE := 30             ## ₹ per parcel
+static var VERSION: String = ProjectSettings.get_setting("application/config/version")
 const SAVE_PATH := "user://save.json"
 ## Mission files use timetable minutes; one of those is this many real seconds.
 const SECONDS_PER_MINUTE := 12.0
@@ -24,6 +27,7 @@ var buses: Array = []
 var coins := 0
 var owned: Array = ["city"]
 var selected := "city"
+var trial := ""                    ## A bus of the shop that is looked at or driven for free
 var paints := {}
 var options := {"quality": 1, "sound": true, "fps": false, "language": "en", "look": 0, "horn": 0, "name": "", "steer": 0, "sense": 1, "start": 0, "room": 0}
 
@@ -80,7 +84,9 @@ var _pay_line: Label               ## Results of the others, in the report
 var _pay_note := ""
 var _table: Label
 var _call_button: Button
+var _loads := 0                    ## Parcels on board or delivered in a mission
 var _skip_button: Button           ## Leaves the rest of the parcels at the stop
+var _pump_button: Button           ## On the full map
 var _yard_button: Button           ## At a fuel station
 var cargo: Cargo
 var _pump := ""                    ## Fuel station the bus stands at
@@ -310,11 +316,26 @@ func _spawn(at: Transform3D, cars: int) -> void:
 	crowd.traffic = traffic
 	_was_dark = sky.is_dark()
 
-## Builds the selected bus and hands it to everything that watches it.
+func at_wheel() -> String:
+	return trial if trial != "" else selected
+
+## Puts the bus behind the menu in the place of the one that stands there.
+func _swap_bus() -> void:
+	var s := bus_spec(at_wheel())
+	if bus.kind != s.get("body", "coach"):
+		var at := bus.global_transform
+		remove_child(bus)
+		bus.queue_free()
+		_new_bus(at)
+		_show_off()
+	bus.paint(Color(s["color"]), Color(s["accent"]), s["metallic"], s.get("gloss", 0.75))
+	bus.set_wear(s.get("wear", 0.6))
+
+## Builds the bus in use and hands it to everything that watches it.
 func _new_bus(at: Transform3D) -> void:
 	bus = BusController.new()
 	add_child(bus)
-	bus.setup(world, bus_spec(selected))
+	bus.setup(world, bus_spec(at_wheel()))
 	bus.place(at)
 	cargo.reset(bus)
 	bus.crashed.connect(_on_crash)
@@ -406,6 +427,31 @@ func start_free() -> void:
 		sky.start_clock(9.0)
 	set_goal("")
 	bus.set_board("Free Drive")
+	toast(tr("Fuel stations are red on the map."))
+
+## Free drive that begins just before a fuel station.
+func visit_pump() -> void:
+	await start_free()
+	bus.place(_spot("City Fuel Pump", 60.0))
+	world.stream_now(bus.global_position)
+	traffic.clear_near(bus.global_position)
+	camera.snap()
+	_moved_at_once = true
+	_last_at = Vector3.INF
+	set_goal("City Fuel Pump")
+	toast(tr("Stop inside the marked bay"))
+
+func nearest_pump() -> String:
+	var here := Vector2(bus.global_position.x, bus.global_position.z)
+	var best := ""
+	var far := INF
+	for n: String in world.places:
+		var p: Dictionary = world.places[n]
+		var d := here.distance_to(Vector2(p["pos"][0], p["pos"][1]))
+		if p["icon"] == "pump" and d < far:
+			best = n
+			far = d
+	return best
 
 func start_mission(m: Dictionary) -> void:
 	net.leave()
@@ -419,6 +465,8 @@ func start_mission(m: Dictionary) -> void:
 	set_goal(m["start"])
 	_queue_at = m["start"]
 	crowd.wait_at(mini(int(m["passengers"]), 18), _in_line)
+	_loads = 0
+	cargo.pile(MISSION_PARCELS, _spot(m["start"]))
 	bus.set_board((m["destination"] as String).trim_suffix(" Bus Stand"))
 	toast(tr("Stop inside the marked bay"))
 
@@ -489,7 +537,7 @@ func at_stop(n: String) -> bool:
 
 func reward() -> int:
 	var full := int(mission["reward"])
-	return maxi(full / 4, full - crashes * CRASH_FINE)
+	return maxi(full / 4, full - crashes * CRASH_FINE) + _loads * MISSION_FEE
 
 func _physics_process(delta: float) -> void:
 	if busy or not is_instance_valid(bus):
@@ -526,6 +574,7 @@ func _physics_process(delta: float) -> void:
 			if at_stop(mission["start"]):
 				stage = Stage.BOARDING
 				bus.set_door(true)
+				cargo.begin(0, MISSION_PARCELS)
 		Stage.BOARDING:
 			if bus.door >= 1.0:
 				var was := int(aboard)
@@ -533,7 +582,7 @@ func _physics_process(delta: float) -> void:
 				if int(aboard) != was:
 					bus.set_riders(int(aboard))
 					crowd.board(_kerb(bus.shape["door"]), _in_line)
-				if aboard >= total:
+				if aboard >= total and not cargo.busy:
 					stage = Stage.DRIVING
 					bus.set_door(false)
 					set_goal(mission["destination"])
@@ -542,6 +591,7 @@ func _physics_process(delta: float) -> void:
 			if at_stop(mission["destination"]):
 				stage = Stage.ALIGHTING
 				bus.set_door(true)
+				cargo.begin(_loads, 0)
 		Stage.ALIGHTING:
 			if bus.door >= 1.0:
 				var was := int(aboard)
@@ -549,7 +599,7 @@ func _physics_process(delta: float) -> void:
 				if int(aboard) != was:
 					bus.set_riders(int(aboard))
 					crowd.alight(_kerb(bus.shape["door"]), _kerb(Vector3(-4.0 - was % 3, 0, -9.0 + was * 0.7)), fmod(was * 0.618, 1.0))
-				if aboard <= 0.0:
+				if aboard <= 0.0 and not cargo.busy:
 					_finish(true)
 	# The clock runs only while driving with passengers.
 	if stage == Stage.DRIVING:
@@ -567,7 +617,7 @@ func _finish(won: bool) -> void:
 	if won:
 		coins += reward()
 		_save()
-		lines = ["%s: %s" % [tr("Time left"), _clock(time_left)], "%s: %d" % [tr("Crashes"), crashes], "%s: ₹%d" % [tr("Earned"), reward()]]
+		lines = ["%s: %s" % [tr("Time left"), _clock(time_left)], "%s: %d" % [tr("Crashes"), crashes], "%s: %d   ₹%d" % [tr("Parcels delivered"), _loads, _loads * MISSION_FEE], "%s: ₹%d" % [tr("Earned"), reward()]]
 	else:
 		lines = [tr("Time ran out.")]
 	_show_dialog("Mission complete!" if won else "Mission failed", lines, [
@@ -604,6 +654,7 @@ func toggle_map() -> void:
 	_hud.visible = not _map_screen.visible
 	get_tree().paused = _map_screen.visible and net.phase != Net.OPEN
 	if _map_screen.visible:
+		_pump_button.visible = stage == Stage.FREE and (net.phase != Net.OPEN or net.hosting)
 		bus.release_all()
 		_big.centre = Vector2(bus.global_position.x, bus.global_position.z)
 		_big.scale_ = 0.3
@@ -674,7 +725,7 @@ func _process(delta: float) -> void:
 	if options["fps"]:
 		_fps.text = "%d FPS" % Engine.get_frames_per_second()
 	_show_team()
-	_skip_button.visible = stage == Stage.LINE and cargo.loading()
+	_skip_button.visible = stage in [Stage.LINE, Stage.BOARDING] and cargo.loading()
 	_yard_button.visible = _yard_button.visible and stage in [Stage.FREE, Stage.LINE]
 	if busy or not is_instance_valid(bus):
 		return
@@ -710,9 +761,9 @@ func _process(delta: float) -> void:
 	_timer.add_theme_color_override("font_color", Color(1, 0.4, 0.35) if time_left < 30.0 else Color.WHITE)
 	match stage:
 		Stage.TO_START: _task.text = "%s: %s" % [tr("Pick up at"), tr(mission["start"])]
-		Stage.BOARDING: _task.text = "%s %d / %d" % [tr("Boarding"), int(aboard), int(mission["passengers"])]
+		Stage.BOARDING: _task.text = "%s: %d" % [tr("Loading parcels"), cargo._jobs.size()] if aboard >= float(mission["passengers"]) else "%s %d / %d" % [tr("Boarding"), int(aboard), int(mission["passengers"])]
 		Stage.DRIVING: _task.text = tr(mission["destination"]) + dist
-		Stage.ALIGHTING: _task.text = "%s: %d" % [tr("Getting off"), ceili(aboard)]
+		Stage.ALIGHTING: _task.text = "%s: %d" % [tr("Unloading parcels"), cargo._jobs.size()] if aboard <= 0.0 else "%s: %d" % [tr("Getting off"), ceili(aboard)]
 
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
@@ -869,6 +920,8 @@ func _build_map_screen() -> void:
 	var hint := Ui.label("Tap a stop to set a route", 22, Color(0.8, 0.85, 0.9))
 	hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	r.add_child(hint)
+	_pump_button = Ui.button("Nearest fuel station", func() -> void: _big.picked.emit(nearest_pump()), Color(0.75, 0.2, 0.15), 22)
+	r.add_child(_pump_button)
 	r.add_child(Ui.button("+", func() -> void: _big.zoom(1.4), Ui.SLATE, 34))
 	r.add_child(Ui.button("-", func() -> void: _big.zoom(0.7), Ui.SLATE, 34))
 	bar.add_child(r)
@@ -973,11 +1026,12 @@ func show_menu() -> void:
 	if stage == Stage.LINE:   # Diesel and dents stay, the fares are lost.
 		_save()
 	mission = {}
+	trial = ""
 	var h := world.nearest(Vector2(1400, 70), 3)
 	await _begin(Stage.MENU, world.lane_xform(h["edge"], h["s"], 1), 14, "sunset", false)
 	set_goal("")
 	_show_off()
-	_page("home")
+	_page("home" if options.get("seen", "") == VERSION else "new")   # Once after every update
 
 ## The bus as it stands behind the menu
 func _show_off() -> void:
@@ -994,6 +1048,9 @@ func _page(n: String) -> void:
 	_games = null
 	_menu.set_meta("page", n)
 	camera.look = Vector2.ZERO
+	if n != "garage" and trial != "" and stage == Stage.MENU and not busy:
+		trial = ""
+		_swap_bus()
 	for c in _menu.get_children():
 		_menu.remove_child(c)
 		c.queue_free()
@@ -1017,7 +1074,7 @@ func _page(n: String) -> void:
 	var top := Ui.row()
 	if n != "home":
 		top.add_child(Ui.button("Back", _page.bind("career" if n in ["bank", "market", "workshop"] else "home"), Ui.SLATE, 26, -0.25))
-	var title := Ui.label({"home": "ULTIMATE BUS SIMULATOR", "play": "Choose a mission", "garage": "Garage", "settings": "Settings", "multi": "Multiplayer", "career": "Career", "bank": "Bank", "market": "Bus market", "workshop": "Workshop"}[n], 48)
+	var title := Ui.label({"home": "ULTIMATE BUS SIMULATOR", "play": "Choose a mission", "garage": "Garage", "settings": "Settings", "multi": "Multiplayer", "career": "Career", "bank": "Bank", "market": "Bus market", "workshop": "Workshop", "new": "What's new"}[n], 48)
 	title.add_theme_constant_override("outline_size", 10)
 	title.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
 	top.add_child(title)
@@ -1028,12 +1085,22 @@ func _page(n: String) -> void:
 	top.add_child(purse)
 	col.add_child(top)
 	match n:
+		"new": _page_new(col)
 		"home":
+			var tag := Ui.label("v" + VERSION, 22, Color(1, 1, 1, 0.75))
+			tag.name = "version"
+			col.add_child(tag)
 			col.add_child(Ui.grow())
 			var r := Ui.row(20)
-			r.add_child(_big_button("Settings", _page.bind("settings"), Ui.BLUE))
-			r.add_child(_big_button("Garage", _page.bind("garage"), Ui.BLUE))
-			r.add_child(_big_button("हिन्दी" if options["language"] == "en" else "English", _toggle_language, Ui.VIOLET))
+			var left := GridContainer.new()
+			left.columns = 3
+			left.size_flags_vertical = Control.SIZE_SHRINK_END
+			left.add_theme_constant_override("h_separation", 20)
+			left.add_theme_constant_override("v_separation", 12)
+			for item: Array in [["What's new", _page.bind("new"), Color(0.80, 0.22, 0.16)], ["Workshop", _page.bind("workshop"), Ui.BLUE], ["Garage", _page.bind("garage"), Ui.BLUE],
+					["Settings", _page.bind("settings"), Ui.SLATE], ["हिन्दी" if options["language"] == "en" else "English", _toggle_language, Ui.VIOLET]]:
+				left.add_child(_big_button(item[0], item[1], item[2]))
+			r.add_child(left)
 			r.add_child(Ui.grow())
 			var play := _big_button("Play", _page.bind("play"), Ui.AMBER)
 			play.custom_minimum_size = Vector2(300, 92)
@@ -1069,6 +1136,28 @@ func _toggle_language() -> void:
 	TranslationServer.set_locale(options["language"])
 	_save()
 	_page("home")
+
+## Everything that came with the last updates, one tap away.
+func _page_new(col: VBoxContainer) -> void:
+	if options.get("seen", "") != VERSION:
+		options["seen"] = VERSION
+		_save()
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	col.add_child(scroll)
+	var cards := Ui.row(18)
+	cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.add_child(cards)
+	for item: Array in [
+		["Mini Bus", "A small bus with 25 seats and a roof carrier. The test drive is free.", "Show", try_bus.bind("mini")],
+		["Sleeper Coach", "30 berths in two decks and a luggage bay. The test drive is free.", "Show", try_bus.bind("sleeper")],
+		["Fuel station", "Eight on the map. Stop in the bay for diesel, oil, tyres, brakes, repairs and a wash.", "Drive there", visit_pump],
+		["Parcels", "A porter loads parcels at the stops, in missions and in the career. They pay extra.", "Start shift", start_line.bind(0)],
+		["Workshop", "Oil, engine, tyres, brakes and washing for your bus.", "Open", _page.bind("workshop")]]:
+		var card := _card(item[0], tr(item[1]), "", "", item[2], item[3], true)
+		card.name = "new_" + (item[0] as String).to_lower().replace(" ", "_")
+		cards.add_child(card)
 
 func _page_play(col: VBoxContainer) -> void:
 	var scroll := ScrollContainer.new()
@@ -1123,12 +1212,18 @@ func _page_garage(col: VBoxContainer) -> void:
 	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var tools := Ui.column(4)
 	tools.custom_minimum_size.x = 330
-	var spec := bus_spec(selected)
+	var spec := bus_spec(at_wheel())
+	if trial != "":
+		tools.add_child(Ui.label(bus_name(trial), 32, Ui.AMBER))
 	tools.add_child(Ui.label("%s: %d km/h" % [tr("Top speed"), int(spec["max_speed_kmh"])], 24, Ui.GREEN))
 	tools.add_child(Ui.label("%s: %d     %s: %d" % [tr("Seats"), bus.seats, tr("Parcels"), int(bus.shape["parcels"])], 20, Color(0.72, 0.80, 0.90)))
+	if trial != "":
+		_offer(tools, spec)
 	var c := Color(spec["color"])
 	var sliders: Array[HSlider] = []
 	for item: Array in [["Colour", c.h], ["Shade", c.s], ["Brightness", c.v], ["Metallic", spec.get("metallic", 0.6)], ["Gloss", spec.get("gloss", 0.75)]]:
+		if trial != "":
+			break
 		tools.add_child(Ui.label(item[0], 22))
 		var s := HSlider.new()
 		s.max_value = 1.0
@@ -1147,12 +1242,15 @@ func _page_garage(col: VBoxContainer) -> void:
 	mid.add_child(p)
 	col.add_child(mid)
 	var r := Ui.row(18)
-	for id: String in owned + buses.map(func(b: Dictionary) -> String: return b["id"]).filter(func(i: String) -> bool: return not owned.has(i)):
+	var shop: Array = buses.map(func(b: Dictionary) -> String: return b["id"]).filter(func(i: String) -> bool: return not owned.has(i))
+	var own_body := func(i: String) -> bool: return bus_spec(i).has("body")
+	shop = shop.filter(own_body) + shop.filter(func(i: String) -> bool: return not own_body.call(i))   # Other models first
+	for id: String in owned + shop:
 		var b := bus_spec(id)
-		var tag := tr("Selected") if id == selected else tr("Select") if owned.has(id) else "%s ₹%d" % [tr("Buy"), int(b["price"])]
-		var btn := _big_button("%s   %s" % [bus_name(id), tag], choose_bus.bind(id), Ui.GREEN if id == selected else Ui.BLUE)
+		var tag := tr("Selected") if id == selected else tr("Select") if owned.has(id) else "₹%d" % int(b["price"])
+		var btn := _big_button("%s   %s" % [bus_name(id), tag], choose_bus.bind(id) if owned.has(id) else try_bus.bind(id), Ui.GREEN if id == at_wheel() else Ui.BLUE if owned.has(id) else Ui.VIOLET)
+		btn.name = "bus_" + id
 		btn.add_theme_font_size_override("font_size", 26)
-		btn.disabled = not owned.has(id) and (coins < int(b["price"]) or owned.size() >= Career.MAX_FLEET)
 		btn.mouse_filter = Control.MOUSE_FILTER_PASS
 		r.add_child(btn)
 	var strip := ScrollContainer.new()
@@ -1161,21 +1259,41 @@ func _page_garage(col: VBoxContainer) -> void:
 	strip.add_child(r)
 	col.add_child(strip)
 
+## Price, purchase and test drive of a bus that is not the player's yet
+func _offer(tools: VBoxContainer, spec: Dictionary) -> void:
+	var price := int(spec["price"])
+	tools.add_child(Ui.label("%s: +%d%%" % [tr("Fares"), roundi((float(spec.get("comfort", 1.0)) - 1.0) * 100.0)], 20, Color(0.72, 0.80, 0.90)))
+	var go := Ui.button("Test drive (free)", start_free, Ui.AMBER, 26)
+	go.name = "test_drive"
+	go.custom_minimum_size.y = 70
+	tools.add_child(go)
+	var buy := Ui.button("%s ₹%d" % [tr("Buy"), price], choose_bus.bind(trial), Ui.GREEN, 26)
+	buy.name = "buy"
+	buy.custom_minimum_size.y = 70
+	buy.disabled = coins < price or owned.size() >= Career.MAX_FLEET
+	tools.add_child(buy)
+	if coins < price:
+		tools.add_child(Ui.label("%s ₹%d" % [tr("Still needed:"), price - coins], 20, Color(1.0, 0.6, 0.45)))
+		tools.add_child(Ui.label("Or on a loan: Career > Bus market", 18, Color(0.72, 0.80, 0.90)))
+
+## Shows a bus of the shop in the garage, whatever there is in the purse.
+func try_bus(id: String) -> void:
+	trial = "" if owned.has(id) else id
+	if owned.has(id):
+		choose_bus(id)
+		return
+	_swap_bus()
+	_page("garage")
+
 func choose_bus(id: String) -> void:
 	if not owned.has(id) and not buy_new(id, false):
 		return
 	selected = id
+	trial = ""
 	career.active = id
 	_save()
-	var s := bus_spec(id)
-	if stage == Stage.MENU and is_instance_valid(bus) and bus.kind != s.get("body", "coach"):
-		var at := bus.global_transform
-		remove_child(bus)
-		bus.queue_free()
-		_new_bus(at)
-		_show_off()
-	bus.paint(Color(s["color"]), Color(s["accent"]), s["metallic"], s.get("gloss", 0.75))
-	bus.set_wear(s.get("wear", 0.6))
+	if stage == Stage.MENU and is_instance_valid(bus):
+		_swap_bus()
 	if stage == Stage.MENU:
 		_page("garage")
 
@@ -1696,7 +1814,7 @@ func _page_workshop(col: VBoxContainer) -> void:
 	c.add_child(_note("Old oil wears the engine three times as fast. Worn tyres slide, worn brakes stop late, a dirty bus gets fewer tips."))
 
 func _pump_here() -> String:
-	if absf(bus.current_speed_kmh) >= 1.0:
+	if trial != "" or absf(bus.current_speed_kmh) >= 1.0:
 		return ""
 	for n: String in world.places:
 		var p: Dictionary = world.places[n]
@@ -1804,7 +1922,10 @@ func _open_yard() -> void:
 	col.move_child(list, col.get_child_count() - 2)
 
 func _parcel_moved(on: bool) -> void:
-	if shift == null:
+	if stage == Stage.BOARDING:
+		_loads += int(on)
+		bus.parcels = _loads
+	if stage != Stage.LINE or shift == null:
 		return
 	var got := shift.parcel(on)
 	bus.parcels = shift.stowed()

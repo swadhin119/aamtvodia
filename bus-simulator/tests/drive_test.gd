@@ -374,6 +374,7 @@ func _mission(index: int) -> void:
 	check(game.stage == Game.Stage.DONE and game.time_left > 0.0, "mission finished in time")
 	check(game.coins - before == game.reward(), "reward paid")
 	check(game.crashes == 0, "clean drive")
+	check(game._loads == Game.MISSION_PARCELS and game.reward() == int(m["reward"]) + 90, "three parcels came along")
 
 var _for := ""
 func _autopilot() -> void:
@@ -724,7 +725,7 @@ func _career_checks() -> void:
 	await _bank_checks()
 	for lang: String in ["hi", "en"]:
 		TranslationServer.set_locale(lang)
-		for p: String in ["home", "career", "multi", "bank", "market", "garage"]:
+		for p: String in ["home", "new", "career", "multi", "bank", "market", "workshop", "garage"]:
 			game._page(p)
 			await get_tree().process_frame
 			await get_tree().process_frame
@@ -942,6 +943,25 @@ func _body_checks() -> void:
 			places[at] = true
 			inside = inside and absf(at.x) < b["wide"] and absf(at.z) < b["half"] and at.y < b["tall"]
 		check(places.size() == b["seats"] and inside, "%s: %d different places inside the bus" % [kind, places.size()])
+	# A player without money sees and drives everything that is new.
+	check(game._menu.get_meta("page") == "new" and game.options["seen"] == Game.VERSION, "news open by themselves after an update")
+	game.coins = 0
+	for id: String in ["mini", "sleeper"]:
+		(game._menu.find_child("new_" + {"mini": "mini_bus", "sleeper": "sleeper_coach"}[id], true, false).find_children("*", "Button", true, false)[0] as Button).pressed.emit()
+		check(game.bus.kind == id and game.selected == "city" and (game._menu.find_child("buy", true, false) as Button).disabled, "%s can be looked at without money" % id)
+		if id == "mini":
+			game._page("new")
+			check(game.bus.kind == "coach" and game.trial == "", "leaving the garage brings the own bus back")
+	(game._menu.find_child("test_drive", true, false) as Button).pressed.emit()
+	await _until(func() -> bool: return game.stage == Game.Stage.FREE and not game.busy, 20.0)
+	check(game.bus.kind == "sleeper" and not game.owned.has("sleeper"), "free test drive")
+	await game.show_menu()
+	check(game.bus.kind == "coach" and game._menu.get_meta("page") == "home", "then home, with the own bus")
+	await game.visit_pump()
+	check(game.goal == "City Fuel Pump" and game.nearest_pump() == "City Fuel Pump" and game.route_m < 90.0, "a fuel station one tap away (%.0f m)" % game.route_m)
+	game.bus.place(game._spot("City Fuel Pump"))
+	await _until(func() -> bool: return game._pump != "", 3.0)
+	check(game._yard_button.visible, "its service is offered on arrival")
 	game.coins = 100000
 	game.owned = ["city", "mini", "sleeper"]
 	for id: String in ["mini", "sleeper"]:
