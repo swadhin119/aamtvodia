@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "ranks": [
+    {"name": "Trainee Driver", "xp": 0},
+    {"name": "City Driver", "xp": 250},
+    {"name": "Route Driver", "xp": 800},
+    {"name": "Senior Driver", "xp": 1800},
+    {"name": "Express Driver", "xp": 3500},
+    {"name": "Route Captain", "xp": 6000},
+    {"name": "Fleet Owner", "xp": 10000}
+  ],
+  "lines": [
+    {"id": "city", "pace": 8.0, "name": "City Circle", "rank": 0, "crowd": [7, 13], "stops": ["Sandstone Market", "Bhubaneswar Bus Terminal", "West Gate"], "legs": [481, 949]},
+    {"id": "temple", "pace": 8.0, "name": "Temple Line", "rank": 0, "crowd": [8, 14], "stops": ["Bhubaneswar Bus Terminal", "Highway Dhaba", "Puri Bus Stand", "Sea Beach"], "legs": [1669, 1079, 133]},
+    {"id": "harbour", "pace": 8.0, "name": "Harbour Shuttle", "rank": 1, "crowd": [9, 15], "stops": ["Harbour Depot", "Harbour City Centre", "Island Market", "Island Lighthouse"], "legs": [998, 2002, 1098]},
+    {"id": "coast", "pace": 7.0, "name": "Coast Line", "rank": 2, "crowd": [8, 14], "stops": ["Puri Bus Stand", "Coast Road", "Konark Bus Stand", "Konark Beach"], "legs": [783, 1113, 580]},
+    {"id": "west", "pace": 7.5, "name": "West Highway", "rank": 3, "crowd": [9, 16], "stops": ["Bhubaneswar Bus Terminal", "West Gate", "Sambalpur Bus Stand", "Riverside Dhaba", "Konark Bus Stand"], "legs": [949, 2785, 1720, 2055]},
+    {"id": "forest", "pace": 5.2, "name": "Forest Line", "rank": 4, "crowd": [6, 12], "stops": ["Mountain Depot", "Alpine Village", "Forest Checkpost", "Sambalpur Bus Stand"], "legs": [1962, 2207, 2100]},
+    {"id": "hills", "pace": 7.0, "name": "Hill Express", "rank": 4, "crowd": [6, 12], "stops": ["Mountain Depot", "Lake View Point", "Daringbadi", "Harbour City Centre"], "legs": [1027, 3456, 2844]},
+    {"id": "grand", "pace": 7.5, "name": "Odisha Grand Tour", "rank": 5, "crowd": [8, 15], "stops": ["Sambalpur Bus Stand", "Bhubaneswar Bus Terminal", "Highway Dhaba", "Puri Bus Stand", "Harbour City Centre", "Island Market"], "legs": [2722, 1669, 1079, 3050, 2002]}
+  ]
+}

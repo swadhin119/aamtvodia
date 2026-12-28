@@ -5,6 +5,7 @@ Godot 4.8 (Standard) + GDScript, Android ke liye.
 ## Game
 - 7.2 x 7.2 km open map, 70 km se zyada sadak, 21 stop: temple city, harbour city, Sambalpur, Puri, Konark, samundar paar ka tapu, sea bridge, highway aur pahadi gaon
 - Sirf bus ke aas-paas ka map load rehta hai. Aage badhne par peeche ka hissa hat jata hai, wapas aane par phir ban jata hai
+- Career: 8 bus lines, 7 rank, rating, diesel, repair, driver rakhna; doston ke saath Multiplayer Career bhi
 - 7 missions + Free Drive (din, shaam, raat, baarish, ya chalta hua din-raat)
 - Hare bay mein ruko, passengers chadhao, phir time ke andar destination pahuncho. Takkar par ₹100 fine
 - Chalane se pehle: chabi (KEY) dabao, START dabaye rakho jab tak engine chalu ho, phir handbrake (P) chhodo. Settings > Starting > Auto se ye seedha ho jata hai
@@ -25,13 +26,25 @@ Godot 4.8 (Standard) + GDScript, Android ke liye.
 | Minimap dabao = full map | M |
 | Screen par ungli ghumao = idhar-udhar dekho | |
 
+## Career
+Menu > Career. Ek shift = ek line par shuru se aakhir tak, har stop par passengers chadhte aur utarte hain.
+- **Kamai:** kiraya (passenger aur doori se) + tip (3 star se upar) - takkar ka ₹100 fine. Paisa wahi hai jo Garage mein chalta hai.
+- **Rating:** 5 star se shuru. Takkar -1, der se pahunchna (20 s se zyada) -0.5, Reset -0.5.
+- **Rank:** XP se badhta hai aur nayi lines kholta hai: City Circle se Odisha Grand Tour tak.
+- **Diesel aur haalat:** chalane se diesel ghatta hai, takkar se bus kharab hoti hai aur khinchaav kam hota hai. Tanki khaali ho to service van paise lekar diesel deti hai.
+- **Drivers:** Senior Driver rank se 5 tak driver rakho, har shift par ₹180 dete hain.
+- Mausam har shift par badalta hai. Beech mein chhodne par us shift ka kiraya nahi milta.
+
+### Multiplayer Career
+Menu > Multiplayer > `Mode: Career`, phir room banao. Host `Start shift` dabakar apni khuli hui line chunta hai; sab us line par ek ke peeche ek lagte hain. Har player ke apne passengers aur apni kamai hoti hai, jo uske apne career mein judti hai. Upar baayein live table dikhta hai. Jab sab pahunch jayein to sabko team bonus milta hai (15 %, team level ke saath 35 % tak). Host chala jaye to shift akele poori ho sakti hai. Sabke paas v0.7.0 hona chahiye.
+
 ## Multiplayer
 1. Menu > Multiplayer, apna naam likho.
 2. **Same Wi-Fi / hotspot:** ek player `Host a game` dabaye. Baaki phones par game list mein dikhega; na dikhe to host ka address (host ki screen par upar likha hai) type karo. Internet nahi chahiye.
 3. **Internet:** ek player `Create a room` dabaye, 6 akshar ka code doston ko do, woh `Join room` karein.
 4. Mausam aur destination host chunta hai (full map par stop dabao). Pause karne par baaki log chalte rehte hain.
 
-Dhyan rahe: internet room muft public MQTT servers (EMQX, HiveMQ, Mosquitto) se chalta hai jo testing ke liye hain, uptime ki guarantee nahi. Sirf player ka naam aur bus ki jagah/haalat jati hai, par code jaanne wala dekh sakta hai. Play Store release se pehle apna server lagao: `BROKERS` in `scripts/net.gd`. Baaki traffic har phone par alag hota hai. Missions akele ke liye hain.
+Dhyan rahe: internet room muft public MQTT servers (EMQX, HiveMQ, Mosquitto) se chalta hai jo testing ke liye hain, uptime ki guarantee nahi. Sirf player ka naam, bus ki jagah/haalat aur career shift ka hisaab (rank, kamai, passengers) jata hai, par code jaanne wala dekh sakta hai. Play Store release se pehle apna server lagao: `BROKERS` in `scripts/net.gd`. Baaki traffic har phone par alag hota hai. Missions akele ke liye hain; saath mein kaam karne ke liye Multiplayer Career hai.
 
 ## Chalana
 Godot 4.8 mein `project.godot` import karo aur F5 dabao.
@@ -44,7 +57,8 @@ Godot 4.8 mein `project.godot` import karo aur F5 dabao.
 Play Store ke liye apna release keystore banao aur sambhal ke rakho.
 
 ## Files
-- `data/`: missions aur buses yahin se badlo
+- `data/`: missions, buses, career ki lines aur rank yahin se badlo
+- `scripts/career.gd`, `scripts/shift.gd`: career ke niyam aur ek shift
 - `scripts/world.gd`: map streaming, sadak, GPS route
 - `scripts/mats.gd`, `scripts/sky.gd`: PBR materials, mausam, graphics levels
 - `scripts/bus_controller.gd`: driving, suspension, lights
@@ -54,6 +68,6 @@ Play Store ke liye apna release keystore banao aur sambhal ke rakho.
 - `tools/`: models (Blender 4), textures aur map banane wali scripts; `coach_high_poly.blend` source model hai
 - `tests/`: touch input se poora game khelne wale tests
 
-      godot --headless --fixed-fps 60 --path . res://tests/drive_test.tscn -- ui   # ya physics, people, stream, 0 se 6; multiplayer test `drive_test.gd` ke upar likha hai
+      godot --headless --fixed-fps 60 --path . res://tests/drive_test.tscn -- ui   # ya physics, people, stream, career, 0 se 6, line0 se line7 (lambi line tukdon mein: line7_1_3); multiplayer test `drive_test.gd` ke upar likha hai
 
 Gaadiyan aur buildings code se bante hain. Sadak, zameen, deewar, asmaan, ped aur zyada tar engine/ambience sounds asli CC0 scans aur recordings hain: list aur missing assets `assets/CREDITS.md` mein. Font Rajdhani hai (SIL Open Font License, `assets/fonts/OFL.txt`).

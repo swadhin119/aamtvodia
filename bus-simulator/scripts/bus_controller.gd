@@ -79,6 +79,7 @@ var _wiper_t := 0.0
 var _leaf: Array[MeshInstance3D] = []
 var _wiper_arms: Array[Node3D] = []
 var _was_braking := false
+var _torque := 1050.0
 var _crank_t := 0.0
 var _lamp_test := 0.0
 var _asked := 0.0
@@ -90,6 +91,7 @@ func setup(p_world: BusWorld, spec: Dictionary) -> void:
 	world = p_world
 	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
 	max_speed_kmh = spec["max_speed_kmh"]
+	_torque = spec.get("torque_nm", 1050.0)
 	train.peak_torque = spec.get("torque_nm", 1050.0)
 	empty_mass = spec.get("mass", 12800.0)
 	_build()
@@ -114,6 +116,10 @@ func park_up() -> void:
 	train.running = false
 	train.reset()
 	audio.wake()
+
+## 1 is a bus in good order.
+func set_pull(k: float) -> void:
+	train.peak_torque = _torque * k
 
 func ready_to_go() -> bool:
 	return train.running and not parking

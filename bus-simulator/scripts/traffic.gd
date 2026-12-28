@@ -205,7 +205,8 @@ func _physics_process(delta: float) -> void:
 				gap = d
 				lead = null
 				lead_v = maxf(0.0, bus.current_speed_kmh / 3.6 * bus_f.dot(car.fwd))
-		if away < 30.0:
+		var ahead := (car.pos - here).dot(bus_f) > 7.0 and absf((car.pos - here).cross(bus_f)) < 1.8 and car.fwd.dot(bus_f) > 0.4
+		if away < 30.0 and not ahead:   # Whoever is in the lane before the bus already drives on.
 			# Give way where the vehicle's own line is about to meet the bus, bends included.
 			for i in range(car.seg + 1, mini(car.seg + 6, car.path.size())):
 				var q := car.path[i]
@@ -213,6 +214,8 @@ func _physics_process(delta: float) -> void:
 				var along := (q - here).dot(bus_f)
 				if side < 2.6 and along > -7.0 and along < 9.0 + bus.current_speed_kmh / 3.6:
 					var d := maxf(0.0, car.pos.distance_to(q) - car.length * 0.5 - 2.0)
+					if d <= 0.0 and car.holding >= 0 and car.turn == 0 and along > 8.0:
+						break   # Already across the bus's way at a junction: clear it rather than stop there.
 					if d < gap:
 						gap = d
 						lead_v = 0.0
@@ -236,7 +239,11 @@ func _physics_process(delta: float) -> void:
 				if j[3] and car.holding != j[2]:
 					var n: Array = world.nodes[j[2]]
 					var taken: Car = _busy.get(j[2])
-					var bus_in: bool = Vector2(n[0], n[1]).distance_to(here) < n[2] + 5.0
+					var to_node := Vector2(n[0], n[1]) - here
+					var bus_in: bool = to_node.length() < n[2] + 5.0
+					# A bus that will be there within three seconds goes first; slow vehicles need that long to cross.
+					if not bus_in and bus.current_speed_kmh > 8.0 and to_node.normalized().dot(bus_f) > 0.85:
+						bus_in = to_node.length() < n[2] + 5.0 + bus.current_speed_kmh / 3.6 * 3.0
 					if taken == null and not bus_in and left < 14.0 and gap > left + 3.0:
 						_busy[j[2]] = car
 						car.holding = j[2]

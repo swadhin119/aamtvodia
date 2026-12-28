@@ -27,8 +27,15 @@ func _ready() -> void:
 		await _ui_checks()
 	elif arg == "physics":
 		await _physics_checks()
+	elif arg.begins_with("line"):
+		var part := arg.trim_prefix("line").split("_")
+		await _line_checks(int(part[0]), int(part[1]) if part.size() > 1 else 0, int(part[2]) if part.size() > 2 else 99)
+	elif arg == "career":
+		await _career_checks()
 	elif arg == "people":
 		await _people_checks()
+	elif arg.begins_with("net_c"):
+		await _room_career(arg == "net_chost", OS.get_cmdline_user_args()[1], OS.get_cmdline_user_args()[2])
 	elif arg.begins_with("net_"):
 		await _net_checks(arg == "net_host", OS.get_cmdline_user_args()[1], OS.get_cmdline_user_args()[2])
 	elif arg == "stream":
@@ -404,7 +411,7 @@ func _autopilot() -> void:
 	var stop := (game._spot(game.goal).affine_inverse() * b.global_position).z
 	var left := maxf(stop, 0.0) if at > path.size() - 16 else 999.0
 	var want := minf(cruise, sqrt(maxf(0.0, 2.0 * 2.5 * (left - 0.5))))
-	if game.stage in [Game.Stage.BOARDING, Game.Stage.ALIGHTING]:
+	if game.stage in [Game.Stage.BOARDING, Game.Stage.ALIGHTING] or (game.shift and game.shift.doors):
 		want = 0.0
 	dbg = [want, cruise, left]
 	touch("accelerate", v < want - 0.3)
@@ -529,7 +536,7 @@ func _net_checks(host: bool, way: String, file: String) -> void:
 	var r := RandomNumberGenerator.new()
 	r.seed = 5
 	for i in 4000:
-		var p := PackedByteArray([Net.MAGIC, Net.VERSION, r.randi_range(0, 4)])
+		var p := PackedByteArray([Net.MAGIC, Net.VERSION, r.randi_range(0, 5)])
 		for k in r.randi_range(0, 60):
 			p.append(r.randi_range(0, 255))
 		if r.randf() < 0.5 and p.size() >= 7:
@@ -587,3 +594,199 @@ func _wheel_checks(here: Dictionary) -> void:
 	check(w.visible and w.turned == 0.0, "tilt: no sensor, no turn")
 	game.options["steer"] = Game.BUTTONS
 	game.apply_steering()
+
+# --- Career ----------------------------------------------------------------
+
+## Drives a whole line at the wheel.
+func _line_checks(i: int, first := 0, final := 99) -> void:
+	var before := game.coins
+	await game.start_line(i)
+	var sh := game.shift
+	if first > 0:   # A long line is tested in parts.
+		sh.at = first
+		sh.time = sh.due[first] - 30.0
+		game.bus.place(game._spot(sh.stop(), 48.0))
+		game.world.stream_now(game.bus.global_position)
+		game.traffic.clear_near(game.bus.global_position)
+		game._queued = -1
+		game._next_stop()
+	game.bus.crashed.connect(func(v: float) -> void:
+		print("crash %.1f at stop %d" % [v, sh.at])
+		_dump())
+	var slow := 0
+	var seen := -1
+	while not sh.over and sh.served <= mini(final, 90) and ticks < 60 * 1500:
+		_autopilot()
+		if seen != sh.served:
+			seen = sh.served
+			print("stop %d  time %.0f  due %.0f  on board %d" % [sh.served, sh.time, sh.due[mini(sh.at, sh.due.size() - 1)], sh.aboard()])
+		slow = slow + 1 if absf(game.bus.current_speed_kmh) < 0.5 and not sh.doors else 0
+		if slow == 60 * 40:
+			print("stuck")
+			_dump()
+			break
+		ticks += 1
+		await get_tree().physics_frame
+	print("%s  time %.0f of %.0f  carried %d  fares %d  pay %d  xp %d  stars %.1f  fuel %.1f" % [sh.line["name"], sh.time, sh.due[-1], sh.carried, sh.fares, sh.pay(), sh.xp(), sh.stars(), game.career.fuel])
+	check(sh.late == 0, "the timetable can be kept")
+	check(sh.crashes == 0, "clean drive")
+	if final < 90:
+		check(sh.served == final + 1, "driven as far as stop %d" % (final + 1))
+		return
+	check(sh.over and game.stage == Game.Stage.DONE, "the line is driven to its end")
+	check(sh.aboard() == 0 and game.bus.riders == 0 and sh.carried > 5, "everybody got off")
+	check(game.coins - before == sh.pay() and game.career.xp == sh.xp(), "pay and XP are booked")
+	check(game.career.fuel < 99.0 and game.career.fuel > 55.0, "diesel is used (%.1f %% left)" % game.career.fuel)
+
+## Rules, money, saving and pages; stops are reached by being put there.
+func _career_checks() -> void:
+	for l: Dictionary in Career.lines:
+		for k in l["stops"].size() - 1:
+			var x := game._spot(l["stops"][k])
+			var from := Vector2(x.origin.x, x.origin.z)
+			var to: Dictionary = game.world.places[l["stops"][k + 1]]
+			var p := game.world.route_path(game.world.route(from, Vector2(-x.basis.z.x, -x.basis.z.z), to), from, to)
+			var m := 0.0
+			for q in range(1, p.size()):
+				m += p[q].distance_to(p[q - 1])
+			check(absf(m - l["legs"][k]) < 30.0, "%s, leg %d is %d m" % [l["name"], k + 1, roundi(m)])
+	var c := game.career
+	check(c.open_line(0) and not c.open_line(7) and c.rank() == 0, "a trainee gets the easy lines only")
+	await game.start_line(0)
+	await _hop_to_end(false)
+	var pay := game.shift.pay()
+	check(game.stage == Game.Stage.DONE and get_tree().paused and is_instance_valid(game._dialog), "report at the end")
+	check(game.coins == pay and pay > 300, "paid ₹%d for %d passengers" % [pay, game.shift.carried])
+	var saved: Dictionary = game._load(Game.SAVE_PATH)["career"]
+	check(int(saved["xp"]) == c.xp and int(saved["trips"]) == 1 and c.day == 2, "career saved")
+	# Late and dented: fewer stars, less money.
+	var good := Shift.new(0, 5)
+	var bad := Shift.new(0, 5)
+	bad.time = 9999.0
+	bad.crashes = 1
+	for s: Shift in [good, bad]:
+		while not s.over:
+			s.arrive()
+			while s.serve(0.3) != "go":
+				pass
+			s.depart()
+	check(good.stars() == 5.0 and bad.stars() == 3.0 and bad.pay() < good.pay() - 100 and bad.xp() < good.xp(), "late and crashed pays less (₹%d, ₹%d)" % [good.pay(), bad.pay()])
+	# Never more on board than there are seats, and nobody lost, on any line.
+	for i in Career.lines.size():
+		for seed_ in 20:
+			var s := Shift.new(i, seed_)
+			var most := 0
+			while not s.over:
+				s.arrive()
+				while s.serve(0.3) != "go":
+					most = maxi(most, s.aboard())
+				s.depart()
+			if most > BusController.SEATS or s.aboard() != 0:
+				check(false, "line %d seed %d: %d on board" % [i, seed_, most])
+	# Diesel: running dry costs money but never strands anybody.
+	await game.start_line(1)
+	c.fuel = 0.01
+	game.coins = 40
+	game._burn(100.0)
+	check(c.fuel == 25.0 and game.coins == 0, "empty tank: service van, even without money")
+	c.condition = 5.0
+	check(c.pull() < 0.7, "a worn bus pulls less")
+	await game.show_menu()
+	game.coins = 100
+	game._page("career")
+	var b: Button = game._menu.find_child("fuel", true, false)
+	b.pressed.emit()
+	check(game.coins == 0 and c.fuel > 33.0 and c.fuel < 33.5, "diesel for the money there is (%.1f %%)" % c.fuel)
+	c.xp = 1800
+	game.coins = 5000
+	check(c.rank() == 3 and c.can_hire() and c.open_line(4), "rank opens lines and drivers")
+	c.from_dict({"xp": "x", "fuel": INF, "crew": 900, "stars": -4, "day": null})
+	check(c.xp == 0 and c.fuel == 100.0 and c.crew == Career.MAX_CREW and c.stars == 0.0 and c.day == 1, "a broken save does no harm")
+	for lang: String in ["hi", "en"]:
+		TranslationServer.set_locale(lang)
+		for p: String in ["home", "career", "multi"]:
+			game._page(p)
+			await get_tree().process_frame
+			await get_tree().process_frame
+			var view := game._menu.get_global_rect().grow(1.0)
+			for n: Control in game._menu.find_children("*", "Button", true, false):
+				var inside := n.get_parent()
+				while inside and not inside is ScrollContainer:
+					inside = inside.get_parent()
+				if inside == null and not view.encloses(n.get_global_rect()):
+					check(false, "%s, %s: button off the screen: %s %s" % [lang, p, n.text, n.get_global_rect()])
+
+## Puts the bus at every stop of its shift; the doors and people work as always.
+func _hop_to_end(real_time: bool) -> void:
+	var sh := game.shift
+	game.traffic.set_physics_process(false)
+	for car in game.traffic.cars:
+		game.traffic._park(car)
+	var end := Net.now() + 60.0
+	while not sh.over and Net.now() < end:
+		if not sh.doors and not game.busy:
+			game.bus.place(game._spot(sh.stop(), 15.0 if real_time and not game.net.hosting else 0.0))
+			game.world.stream_now(game.bus.global_position)
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+
+func _room_career(host: bool, way: String, file: String) -> void:
+	var net := game.net
+	net.brokers = {"B": ["ws://127.0.0.1:9001/mqtt"]}
+	game.options["name"] = "Asha" if host else "Ravi"
+	game.options["room"] = int(host)
+	game._page("multi")
+	game._set_profile()
+	if host:
+		if way == "lan":
+			net.host_lan()
+			net.career = true
+			await game._enter_room()
+		else:
+			net.host_online()
+			net.career = true
+			check(await _until(func() -> bool: return net.phase == Net.OPEN and not game.busy and game.stage == Game.Stage.FREE, 20.0), "room is open")
+		var f := FileAccess.open(file, FileAccess.WRITE)
+		f.store_string(net.code)
+		f.close()
+		check(await _until(func() -> bool: return game.friends.size() == 1, 40.0), "the other player is here")
+		await _until(func() -> bool: return false, 1.5)
+		check(game._call_button.is_visible_in_tree(), "the host can start a shift")
+		game._pick_line()
+		check(not (game._dialog.find_child("line0", true, false) as Button).disabled and (game._dialog.find_child("line7", true, false) as Button).disabled, "only the host's own lines are open")
+		(game._dialog.find_child("line0", true, false) as Button).pressed.emit()
+	else:
+		await _until(func() -> bool: return FileAccess.file_exists(file) and FileAccess.get_file_as_string(file) != "", 40.0)
+		check(net.join_lan("127.0.0.1") if way == "lan" else net.join_online(FileAccess.get_file_as_string(file)), "joining")
+		check(await _until(func() -> bool: return game.stage == Game.Stage.FREE and not game.busy and net.career, 25.0), "in a career room")
+		check(not game._call_button.visible, "only the host starts shifts")
+	check(await _until(func() -> bool: return game.stage == Game.Stage.LINE and game.shift != null, 20.0), "the shift starts")
+	if game.shift == null:
+		return
+	check(game.shift.index == 0 and net.peers.size() == 1, "on the host's line")
+	var other: RemoteBus = game.friends.values()[0]
+	check(await _until(func() -> bool: return other.visible and other.global_position.distance_to(game.bus.global_position) > 10.0 and other.global_position.distance_to(game.bus.global_position) < 40.0, 5.0), "lined up one behind the other")
+	if not host:
+		await _until(func() -> bool: return false, 3.0)   # Finishes last.
+	await _hop_to_end(true)
+	var pay := game.shift.pay()
+	check(game.shift.over and game.stage == Game.Stage.FREE and not get_tree().paused and is_instance_valid(game._dialog), "report, and the room stays open")
+	check(await _until(func() -> bool: return game._team_paid, 25.0), "everybody finished")
+	check(game.coins == pay + roundi(pay * 0.15) and game.career.team_trips == 1, "team bonus paid (₹%d + ₹%d)" % [pay, game.coins - pay])
+	await get_tree().process_frame
+	var mate: Net.Peer = net.peers.values()[0]
+	check(game._pay_line.text.contains(mate.name) and game._pay_line.text.contains("₹%d" % mate.job["pay"]) and mate.job["pay"] > 100, "the table shows the other's pay")
+	# A second shift; then the host leaves in the middle of it.
+	if host:
+		await _until(func() -> bool: return false, 2.0)
+		game._call_shift(1)
+		check(game._run == 2 and game.stage == Game.Stage.LINE, "next shift")
+		await _until(func() -> bool: return false, 4.0)
+		await game.show_menu()
+		check(net.phase == Net.OFF and not net.career, "host leaves")
+		await _until(func() -> bool: return false, 1.0)
+		return
+	check(await _until(func() -> bool: return game._run == 2 and game.shift.index == 1, 15.0) and not is_instance_valid(game._dialog) and game._hud.visible, "the next shift closes the report")
+	check(await _until(func() -> bool: return net.phase == Net.OFF, 20.0) and game.stage == Game.Stage.LINE, "host gone: the shift goes on alone")
+	await _hop_to_end(false)
+	check(game.stage == Game.Stage.DONE and game.career.trips == 2, "and is paid")

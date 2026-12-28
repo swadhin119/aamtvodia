@@ -2,7 +2,7 @@ class_name Game
 extends Node3D
 ## Game flow: menu, garage, missions, HUD, map and saved progress.
 
-enum Stage {MENU, FREE, TO_START, BOARDING, DRIVING, ALIGHTING, DONE}
+enum Stage {MENU, FREE, TO_START, BOARDING, DRIVING, ALIGHTING, DONE, LINE}
 
 const SAVE_PATH := "user://save.json"
 ## Mission files use timetable minutes; one of those is this many real seconds.
@@ -17,13 +17,15 @@ enum {WHEEL, BUTTONS, TILT}
 enum {KEY, AUTO}                   ## options["start"]
 const LEVELS := ["Low", "Medium", "High", "Ultra"]
 
+var career := Career.new()
+var shift: Shift                   ## The career trip under way
 var missions: Array = []
 var buses: Array = []
 var coins := 0
 var owned: Array = ["city"]
 var selected := "city"
 var paints := {}
-var options := {"quality": 1, "sound": true, "fps": false, "language": "en", "look": 0, "horn": 0, "name": "", "steer": 0, "sense": 1, "start": 0}
+var options := {"quality": 1, "sound": true, "fps": false, "language": "en", "look": 0, "horn": 0, "name": "", "steer": 0, "sense": 1, "start": 0, "room": 0}
 
 var world: BusWorld
 var sky: SkyRig
@@ -69,6 +71,15 @@ var _tilt := 0.0
 var _starting_up := false          ## From taking the seat until the handbrake is released
 var _steps: PanelContainer
 var _step: Label
+var _queue_at := ""
+var _queued := -1                  ## Stop of the line whose queue is standing
+var _run := 0                      ## Shift of the room this player drives
+var _team_paid := true
+var _last_at := Vector3.INF
+var _pay_line: Label               ## Results of the others, in the report
+var _pay_note := ""
+var _table: Label
+var _call_button: Button
 var _bay: MeshInstance3D
 var _tell := 0.0                   ## Until the next position packet
 var _moved_at_once := false
@@ -80,12 +91,14 @@ var _games_shown := "-"
 func _ready() -> void:
 	Strings.install()
 	missions = _load("res://data/missions.json").get("missions", []).filter(func(m: Dictionary) -> bool: return m.get("enabled", true))
+	Career.install(_load("res://data/career.json"))
 	buses = _load("res://data/buses.json").get("buses", [])
 	var save := _load(SAVE_PATH)
 	coins = int(save.get("coins", 0))
 	owned = save.get("owned", ["city"])
 	selected = save.get("selected", "city")
 	paints = save.get("paints", {})
+	career.from_dict(save.get("career", {}))
 	options.merge(save.get("options", {}), true)
 	TranslationServer.set_locale(options["language"])
 	Sounds.setup_mixer()
@@ -112,6 +125,7 @@ func _ready() -> void:
 	net.joined.connect(_friend_joined)
 	net.left.connect(_friend_left)
 	net.host_changed.connect(_room_changed)
+	net.shift_called.connect(func() -> void: _shift_called())
 	_build_bay()
 	_build_ui()
 	show_menu()
@@ -125,7 +139,7 @@ func _load(path: String) -> Dictionary:
 func _save() -> void:
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"coins": coins, "owned": owned, "selected": selected, "paints": paints, "options": options}))
+		f.store_string(JSON.stringify({"coins": coins, "owned": owned, "selected": selected, "paints": paints, "options": options, "career": career.to_dict()}))
 
 func _notification(what: int) -> void:
 	if not is_node_ready() or busy:
@@ -232,9 +246,9 @@ func _kerb(local: Vector3) -> Vector3:
 	p.y = world.surface(p.x, p.z) + (0.14 if local.x < -2.0 else 0.02)
 	return p
 
-## Place in the queue at the first stop of the mission.
+## Place in the queue at the stop where people wait now.
 func _in_line(i: int) -> Transform3D:
-	var stop := _spot(mission["start"])
+	var stop := _spot(_queue_at)
 	var p := stop * Vector3(-3.1 - 0.25 * (i % 2), 0, -4.6 + i * 0.62)
 	p.y = world.surface(p.x, p.z) + 0.14
 	return Transform3D(stop.basis * Basis(Vector3.UP, -0.9 + 0.7 * fmod(i * 0.618, 1.0)), p)
@@ -260,6 +274,7 @@ func _begin(s: Stage, at: Transform3D, cars: int, look: String, foggy: bool) -> 
 	sky.set_look(look, foggy, 235.0 if s == Stage.MENU else 35.0)
 	_spawn(at, cars)
 	stage = s
+	shift = null
 	crashes = 0
 	aboard = 0.0
 	camera.showroom = s == Stage.MENU
@@ -299,6 +314,7 @@ func start_mission(m: Dictionary) -> void:
 	await _begin(Stage.TO_START, _spot(m["start"], 48.0), cars, look, m.get("weather") == "Fog")
 	time_left = float(m["time_limit_minutes"]) * SECONDS_PER_MINUTE
 	set_goal(m["start"])
+	_queue_at = m["start"]
 	crowd.wait_at(mini(int(m["passengers"]), 18), _in_line)
 	bus.set_board((m["destination"] as String).trim_suffix(" Bus Stand"))
 	toast(tr("Stop inside the marked bay"))
@@ -309,6 +325,9 @@ func recover() -> void:
 		return
 	var fwd := Vector2(-bus.global_basis.z.x, -bus.global_basis.z.z)
 	var x := world.lane_xform(h["edge"], h["s"], 1 if fwd.dot(h["dir"]) >= 0.0 else -1)
+	if shift and not shift.over and stage == Stage.LINE:
+		shift.resets += 1
+	_last_at = Vector3.INF
 	traffic.clear_near(x.origin)
 	bus.place(x)
 	camera.snap()
@@ -348,7 +367,12 @@ func _update_route() -> void:
 		v.path = p
 
 func _on_crash(_impact: float) -> void:
-	if stage == Stage.FREE:
+	if stage == Stage.LINE and shift and not shift.over:
+		shift.crashes += 1
+		career.condition = maxf(0.0, career.condition - clampf(_impact * 0.8, 2.0, 12.0))
+		bus.set_pull(career.pull())
+		toast("%s ₹%d" % [tr("Crash! Fine:"), CRASH_FINE])
+	elif stage == Stage.FREE:
 		toast(tr("Crash!"))
 	elif stage in [Stage.TO_START, Stage.BOARDING, Stage.DRIVING]:
 		crashes += 1
@@ -356,7 +380,9 @@ func _on_crash(_impact: float) -> void:
 
 func at_stop(n: String) -> bool:
 	var rel := _spot(n).affine_inverse() * bus.global_position
-	return absf(rel.x) < 2.6 and absf(rel.z) < 8.0 and absf(bus.current_speed_kmh) < 1.0
+	# In a room the buses queue; those behind the first use the same stop.
+	var behind := 38.0 if stage == Stage.LINE and net.phase == Net.OPEN else 8.0
+	return absf(rel.x) < 2.6 and rel.z > -8.0 and rel.z < behind and absf(bus.current_speed_kmh) < 1.0
 
 func reward() -> int:
 	var full := int(mission["reward"])
@@ -385,6 +411,9 @@ func _physics_process(delta: float) -> void:
 			elif not _arrived.has(net.me):
 				_arrived[net.me] = true
 				toast(tr("Arrived!") if _arrived.size() > 1 else tr("You arrived first!"))
+		return
+	if stage == Stage.LINE:
+		_run_line(delta)
 		return
 	var total := float(mission["passengers"])
 	match stage:
@@ -462,7 +491,7 @@ func toggle_pause() -> void:
 	bus.release_all()
 	_hud.visible = false
 	get_tree().paused = true
-	var again := start_free if mission.is_empty() else start_mission.bind(mission)
+	var again := start_line.bind(shift.index) if stage == Stage.LINE else start_free if mission.is_empty() else start_mission.bind(mission)
 	_show_dialog("Paused", [], [Ui.button("Resume", toggle_pause, Ui.GREEN), Ui.button("Restart", again), Ui.button("Menu", show_menu, Ui.SLATE)])
 
 func toggle_map() -> void:
@@ -539,6 +568,7 @@ func _process(delta: float) -> void:
 	_fps.visible = options["fps"]
 	if options["fps"]:
 		_fps.text = "%d FPS" % Engine.get_frames_per_second()
+	_show_team()
 	if busy or not is_instance_valid(bus):
 		return
 	_indoors = move_toward(_indoors, 1.0 - bus.door * 0.45 if camera.mode == FollowCamera.Mode.COCKPIT and not camera.showroom else 0.0, delta * 5.0)
@@ -564,6 +594,9 @@ func _process(delta: float) -> void:
 	if stage == Stage.FREE:
 		_title.text = tr("Free Drive") if net.phase != Net.OPEN else _room_line()
 		_task.text = tr("Explore the whole map") if goal == "" else tr(goal) + dist
+		return
+	if stage == Stage.LINE:
+		_show_line(dist)
 		return
 	_title.text = tr(mission["name"])
 	_timer.text = _clock(time_left)
@@ -596,6 +629,13 @@ func _build_ui() -> void:
 	col.add_child(_gear)
 	dash.add_child(col)
 	_hud.add_child(dash)
+	_table = Ui.label("", 19)
+	_table.position = Vector2(22, 140)
+	_table.max_lines_visible = 7       # The blinker buttons begin below.
+	_table.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	_table.add_theme_constant_override("outline_size", 6)
+	_table.add_theme_color_override("font_outline_color", Ui.NAVY)
+	_hud.add_child(_table)
 	var info := Ui.panel()
 	info.position = Vector2(210, 14)
 	info.custom_minimum_size = Vector2(400, 0)
@@ -656,6 +696,9 @@ func _build_ui() -> void:
 	_wheel = SteeringWheel.new(280.0)
 	_pin(_wheel, Vector2(0, 1), Vector2(28, -296))
 	apply_steering()
+	_call_button = Ui.button("Start shift", _pick_line, Ui.GREEN, 24)
+	_call_button.size = Vector2(230, 62)
+	_pin(_call_button, Vector2(0.5, 0), Vector2(-115, 160))
 	_toast = Ui.label("", 30, Ui.AMBER)
 	_toast.add_theme_constant_override("outline_size", 10)
 	_toast.add_theme_color_override("font_outline_color", Ui.NAVY)
@@ -814,6 +857,8 @@ func _steer(delta: float) -> void:
 
 func show_menu() -> void:
 	net.leave()
+	if stage == Stage.LINE:   # Diesel and dents stay, the fares are lost.
+		_save()
 	mission = {}
 	var h := world.nearest(Vector2(1400, 70), 3)
 	await _begin(Stage.MENU, world.lane_xform(h["edge"], h["s"], 1), 14, "sunset", false)
@@ -855,7 +900,7 @@ func _page(n: String) -> void:
 	var top := Ui.row()
 	if n != "home":
 		top.add_child(Ui.button("Back", _page.bind("home"), Ui.SLATE, 26, -0.25))
-	var title := Ui.label({"home": "ULTIMATE BUS SIMULATOR", "play": "Choose a mission", "garage": "Garage", "settings": "Settings", "multi": "Multiplayer"}[n], 48)
+	var title := Ui.label({"home": "ULTIMATE BUS SIMULATOR", "play": "Choose a mission", "garage": "Garage", "settings": "Settings", "multi": "Multiplayer", "career": "Career"}[n], 48)
 	title.add_theme_constant_override("outline_size", 10)
 	title.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
 	top.add_child(title)
@@ -880,6 +925,9 @@ func _page(n: String) -> void:
 			duo.size_flags_vertical = Control.SIZE_SHRINK_END
 			var multi := _big_button("Multiplayer", _page.bind("multi"), Ui.GREEN)
 			multi.custom_minimum_size = Vector2(300, 66)
+			var job := _big_button("Career", _page.bind("career"), Ui.CYAN)
+			job.custom_minimum_size = Vector2(300, 66)
+			duo.add_child(job)
 			duo.add_child(multi)
 			duo.add_child(play)
 			r.add_child(duo)
@@ -888,6 +936,7 @@ func _page(n: String) -> void:
 		"garage": _page_garage(col)
 		"settings": _page_settings(col)
 		"multi": _page_multi(col)
+		"career": _page_career(col)
 
 func _big_button(t: String, cb: Callable, color: Color) -> Button:
 	var b := Ui.button(t, cb, color, 32)
@@ -1063,6 +1112,322 @@ func _wide(t: String) -> Label:
 	l.custom_minimum_size.x = 190
 	return l
 
+# --- Career ----------------------------------------------------------------
+
+func start_line(i: int) -> void:
+	net.leave()
+	mission = {}
+	var stops: Array = Career.lines[i]["stops"]
+	await _begin(Stage.LINE, _spot(stops[0], 48.0), 22, career.weather(), false)
+	_take_line(i, career.day * 977 + i)
+
+func _take_line(i: int, seed_: int) -> void:
+	shift = Shift.new(i, seed_)
+	stage = Stage.LINE
+	_queued = -1
+	_last_at = Vector3.INF
+	bus.set_door(false)
+	bus.set_riders(0)
+	bus.set_pull(career.pull())
+	bus.set_board((shift.line["stops"][-1] as String).trim_suffix(" Bus Stand"))
+	_next_stop()
+	toast(tr("Stop inside the marked bay"))
+
+func _next_stop() -> void:
+	set_goal(shift.stop())
+	if _queued < 0:
+		_line_up()
+
+## People come to the next stop once those of the last one are out of sight.
+func _line_up() -> void:
+	_queued = shift.at
+	_queue_at = shift.stop()
+	crowd.wait_at(mini(shift.waiting[shift.at], 18), _in_line)
+
+func _run_line(delta: float) -> void:
+	if shift == null or shift.over:
+		return
+	var here := bus.global_position
+	if _last_at != Vector3.INF:
+		_burn(minf(here.distance_to(_last_at), 2.0))
+	_last_at = here
+	if shift.at > 0:
+		shift.time += delta
+	if not shift.doors:
+		if _queued != shift.at and here.distance_to(_spot(_queue_at).origin) > 55.0:
+			_line_up()
+		if at_stop(shift.stop()):
+			if _queued != shift.at:
+				_line_up()
+			var good := shift.arrive()
+			bus.set_door(true)
+			if shift.at > 0:
+				toast(tr("On time!") if good else tr("Late. Half a star lost"))
+			_tell_job()
+		return
+	if bus.door < 1.0 or not bus.door_open:
+		return
+	var what := shift.serve(delta)
+	match what:
+		"off", "on":
+			bus.set_riders(shift.aboard())
+			if what == "on":
+				crowd.board(_kerb(bus.DOOR), _in_line)
+			else:
+				var k := shift.riding[shift.at]
+				crowd.alight(_kerb(bus.DOOR), _kerb(Vector3(-4.0 - k % 3, 0, -9.0 + (k % 24) * 0.7)), fmod(k * 0.618, 1.0))
+		"go":
+			bus.set_door(false)
+			shift.depart()
+			_tell_job()
+			if shift.over:
+				_end_line()
+			else:
+				_next_stop()
+
+## Diesel for the metres driven. Nobody gets stranded: an empty tank brings the service van.
+func _burn(metres: float) -> void:
+	career.fuel -= metres / 1000.0 * Career.PER_KM
+	if career.fuel <= 0.0:
+		var cost := mini(coins, 25 * Career.DIESEL + 150)
+		coins -= cost
+		career.fuel = 25.0
+		_save()
+		toast("%s ₹%d" % [tr("Tank empty! The service van brought diesel:"), cost])
+
+func _show_line(dist: String) -> void:
+	if shift == null:
+		return
+	_title.text = "%s   %d / %d   %s %d%%" % [tr(shift.line["name"]), mini(shift.at + 1, shift.due.size()), shift.due.size(), tr("Diesel"), ceili(career.fuel)]
+	_title.add_theme_color_override("font_color", Color(1, 0.45, 0.4) if career.fuel < 15.0 else Color(0.72, 0.80, 0.90))
+	if shift.doors:
+		_task.text = "%s: %d" % [tr("Getting off"), shift.riding[shift.at]] if shift.riding[shift.at] > 0 else "%s   %s %d / %d" % [tr("Boarding"), tr("on board"), shift.aboard(), BusController.SEATS]
+	else:
+		_task.text = tr(shift.stop()) + dist
+	var t := shift.left()
+	_timer.visible = shift.at > 0
+	_timer.text = _clock(t) if t >= 0.0 else "+" + _clock(-t)
+	_timer.add_theme_color_override("font_color", Color.WHITE if t > 30.0 else Ui.AMBER if t > -Shift.GRACE else Color(1, 0.4, 0.35))
+
+func _stars(n: float) -> String:
+	return "%.1f / 5" % n
+
+func _end_line() -> void:
+	var together := net.phase == Net.OPEN
+	set_goal("")
+	bus.release_all()
+	var pay := shift.pay()
+	var crew := career.crew * Career.CREW_INCOME
+	coins += pay + crew
+	var promoted := career.book(shift, pay, together)
+	_save()
+	var lines: Array = ["%s: %s     %s: %d     XP +%d" % [tr("Rating"), _stars(shift.stars()), tr("Passengers"), shift.carried, shift.xp()],
+		"%s ₹%d   %s ₹%d" % [tr("Fares"), shift.fares, tr("Tips"), shift.tip()] + ("   %s -₹%d" % [tr("Fines"), shift.fine()] if shift.fine() > 0 else "")]
+	if crew > 0:
+		lines.append("%s: ₹%d" % [tr("Your drivers earned"), crew])
+	lines.append("%s: ₹%d" % [tr("Earned"), pay + crew])
+	if promoted != "":
+		lines.append("%s %s" % [tr("Promoted!"), tr(promoted)])
+	if together:
+		stage = Stage.FREE      # The room stays open; everybody may drive about until the next shift.
+		_team_paid = false
+		_hud.visible = false
+		_map_screen.visible = false
+		var buttons: Array = [Ui.button("Drive on", _close_report, Ui.SLATE)]
+		if net.hosting:
+			buttons.push_front(Ui.button("Next shift", _pick_line, Ui.GREEN))
+		_show_dialog("Shift complete!", lines, buttons)
+		_pay_line = Ui.label("", 22, Ui.GREEN)
+		_pay_line.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		var col := _dialog.get_child(0).get_child(0)
+		col.add_child(_pay_line)
+		col.move_child(_pay_line, col.get_child_count() - 2)
+		return
+	stage = Stage.DONE
+	_hud.visible = false
+	_map_screen.visible = false
+	get_tree().paused = true
+	_show_dialog("Shift complete!", lines, [Ui.button("Career", func() -> void:
+		await show_menu()
+		_page("career")), Ui.button("Menu", show_menu, Ui.SLATE)])
+
+func _close_report() -> void:
+	_clear_dialog()
+	_hud.visible = true
+
+## The host calls a shift for the room.
+func _call_shift(i: int) -> void:
+	_close_report()
+	if net.phase != Net.OPEN or not net.hosting:
+		return
+	net.call_ = {"line": i, "run": _run % 255 + 1, "seed": randi() & 0xFFFF}
+	_shift_called()
+
+func _shift_called() -> void:
+	if busy or stage not in [Stage.FREE, Stage.LINE] or net.phase != Net.OPEN or net.call_.is_empty() or _run == int(net.call_["run"]):
+		return
+	if stage == Stage.LINE and shift and not shift.over:   # The host moved on; what was carried so far still counts.
+		coins += shift.pay()
+		career.book(shift, shift.pay(), true)
+		_save()
+	_run = net.call_["run"]
+	_team_paid = true
+	get_tree().paused = false
+	_map_screen.visible = false
+	_close_report()
+	var i: int = net.call_["line"]
+	# Everybody lines up behind the first stop, in an order all phones agree on.
+	var ids: Array = net.peers.keys() + [net.me]
+	ids.sort()
+	var x := _spot(Career.lines[i]["stops"][0], 48.0 + 15.0 * ids.find(net.me))
+	traffic.clear_near(x.origin)
+	bus.place(x)
+	world.stream_now(x.origin)
+	camera.snap()
+	_moved_at_once = true
+	for f: RemoteBus in friends.values():
+		f.become_ghost()
+	_take_line(i, int(net.call_["seed"]) + net.me % 100003)
+	_tell_job()
+
+func _tell_job() -> void:
+	if net.phase != Net.OPEN or not net.career:
+		return
+	if shift == null:
+		net.job = {"rank": career.rank()}
+	else:
+		net.job = {"line": shift.index, "run": _run, "seed": net.call_.get("seed", 0), "state": 2 if shift.over else 1, "stop": shift.served, "carried": shift.carried, "pay": shift.pay(), "stars": shift.stars(), "rank": career.rank()}
+	net.send_job()
+
+## The other players of this shift.
+func _mates() -> Array:
+	return net.peers.values().filter(func(q: Net.Peer) -> bool: return not q.job.is_empty() and q.job["run"] == _run and q.job["state"] > 0)
+
+func _show_team() -> void:
+	var on := net.phase == Net.OPEN and net.career
+	_call_button.visible = on and net.hosting and stage == Stage.FREE
+	_table.visible = on and _run > 0
+	if not on or _run == 0 or shift == null:
+		return
+	var rows: Array = [[profile_name(), shift.carried, shift.pay(), shift.served, shift.over]]
+	var all := shift.over
+	var mates := _mates()
+	for q: Net.Peer in mates:
+		rows.append([q.name, q.job["carried"], q.job["pay"], q.job["stop"], q.job["state"] == 2])
+		all = all and q.job["state"] == 2
+	rows.sort_custom(func(a: Array, b: Array) -> bool: return a[2] > b[2])
+	var text := ""
+	var sum := 0
+	for i in rows.size():
+		sum += rows[i][1]
+		text += "%d. %s   ₹%d   %d %s   %s\n" % [i + 1, rows[i][0], rows[i][2], rows[i][1], tr("passengers"), tr("done") if rows[i][4] else "%d/%d" % [rows[i][3], shift.due.size()]]
+	if _table.text != text:
+		_table.text = text
+	if all and not _team_paid and not mates.is_empty():
+		_team_paid = true
+		var bonus := roundi(shift.pay() * career.team_bonus())
+		coins += bonus
+		career.earned += bonus
+		_save()
+		_pay_note = "%s ₹%d   (%s %d)" % [tr("Team bonus"), bonus, tr("Team level"), career.team_level()]
+		toast(_pay_note)
+	if is_instance_valid(_pay_line):
+		var note := "%s%s: %d" % [text, tr("Carried together"), sum]
+		if not mates.is_empty():
+			note += "\n" + (_pay_note if _team_paid else tr("Team bonus when everybody has finished"))
+		if rows.size() > 4:
+			_pay_line.add_theme_font_size_override("font_size", 17)
+		if _pay_line.text != note:
+			_pay_line.text = note
+
+func _pick_line() -> void:
+	bus.release_all()
+	_hud.visible = false
+	var driving: Array = _mates().filter(func(q: Net.Peer) -> bool: return q.job["state"] == 1).map(func(q: Net.Peer) -> String: return q.name)
+	var lines: Array = ["%s: %s" % [tr("Still driving"), ", ".join(driving)]] if not driving.is_empty() else []
+	_show_dialog("Choose a line", lines, [Ui.button("Back", _close_report, Ui.SLATE)])
+	var grid := GridContainer.new()
+	grid.columns = 2
+	for i in Career.lines.size():
+		var l: Dictionary = Career.lines[i]
+		var b := Ui.button("%s   %.1f km" % [tr(l["name"]), Career.line_km(l)] if career.open_line(i) else "%s: %s" % [tr(l["name"]), tr(Career.rank_name(int(l["rank"])))], _call_shift.bind(i), Ui.AMBER, 22)
+		b.name = "line%d" % i
+		b.custom_minimum_size.x = 400
+		b.disabled = not career.open_line(i)
+		grid.add_child(b)
+	var col := _dialog.get_child(0).get_child(0)
+	col.add_child(grid)
+	col.move_child(grid, col.get_child_count() - 2)
+
+func _page_career(col: VBoxContainer) -> void:
+	var r := Ui.row(18)
+	r.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(r)
+	var me := Ui.panel(Color(0.04, 0.06, 0.1, 0.9), 18, 10)
+	me.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var c := Ui.column(7)
+	c.custom_minimum_size.x = 400
+	c.add_child(Ui.label(Career.rank_name(career.rank()), 32, Ui.AMBER))
+	var next := career.next_xp()
+	c.add_child(_bar(1.0 if next < 0 else inverse_lerp(float(Career.ranks[career.rank()]["xp"]), next, career.xp), Ui.AMBER))
+	c.add_child(Ui.label("XP %d%s     %s %s" % [career.xp, " / %d" % next if next > 0 else "", tr("Rating"), _stars(career.stars)], 20))
+	c.add_child(Ui.label("%s %d     %s %d     %s %d" % [tr("Shift no."), career.day, tr("Passengers"), career.carried, tr("Team level"), career.team_level()], 20, Color(0.72, 0.80, 0.90)))
+	for item: Array in [["Diesel", "fuel", Career.DIESEL, "Fill up", Ui.CYAN], ["Bus condition", "condition", Career.REPAIR, "Repair", Ui.GREEN]]:
+		var have: float = career.get(item[1])
+		var deal := Career.top_up(have, item[2], coins)
+		var line := Ui.row(10)
+		var side := Ui.column(3)
+		side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		side.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		side.add_child(Ui.label("%s %d%%" % [tr(item[0]), roundi(have)], 21))
+		side.add_child(_bar(have / 100.0, item[4] if have > 25.0 else Color(0.95, 0.3, 0.25)))
+		line.add_child(side)
+		var b := Ui.button("%s ₹%d" % [tr(item[3]), deal[1]], func() -> void:
+			coins -= deal[1]
+			career.set(item[1], minf(100.0, have + deal[0]))
+			_save()
+			_page("career"), Ui.BLUE, 19)
+		b.name = item[1]
+		b.custom_minimum_size = Vector2(170, 52)
+		b.disabled = deal[1] < 1
+		line.add_child(b)
+		c.add_child(line)
+	var hire := Ui.button("%s ₹%d" % [tr("Hire a driver"), career.crew_price()] if career.can_hire() else tr("All drivers hired") if career.crew >= Career.MAX_CREW else "%s (%s: %s)" % [tr("Hire a driver"), tr("Needs"), tr(Career.rank_name(Career.WAGE_RANK))], func() -> void:
+		coins -= career.crew_price()
+		career.crew += 1
+		_save()
+		_page("career"), Ui.VIOLET, 18)
+	hire.disabled = not career.can_hire() or coins < career.crew_price()
+	hire.custom_minimum_size.y = 50
+	c.add_child(hire)
+	c.add_child(Ui.label("%s: %d / %d     ₹%d %s" % [tr("Drivers"), career.crew, Career.MAX_CREW, career.crew * Career.CREW_INCOME, tr("per shift")], 19, Color(0.72, 0.80, 0.90)))
+	me.add_child(c)
+	r.add_child(me)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	r.add_child(scroll)
+	var cards := Ui.row(16)
+	cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.add_child(cards)
+	var look: String = {"day": "Day", "sunset": "Sunset", "rain": "Rain", "night": "Night", "night_rain": "Night rain"}[career.weather()]
+	for i in Career.lines.size():
+		var l: Dictionary = Career.lines[i]
+		var names: Array = l["stops"].map(func(n: String) -> String: return tr(n))
+		cards.add_child(_card(l["name"], "  >  ".join(names), "%d %s   %.1f km   %s" % [names.size(), tr("stops"), Career.line_km(l), tr(look)], "",
+			"Start shift" if career.open_line(i) else "%s: %s" % [tr("Needs"), tr(Career.rank_name(int(l["rank"])))], start_line.bind(i), career.open_line(i)))
+
+func _bar(part: float, color: Color) -> ProgressBar:
+	var b := ProgressBar.new()
+	b.max_value = 1.0
+	b.step = 0.001
+	b.value = part
+	b.show_percentage = false
+	b.custom_minimum_size.y = 12
+	b.add_theme_stylebox_override("background", Ui.box(Color(1, 1, 1, 0.14), 6))
+	b.add_theme_stylebox_override("fill", Ui.box(color, 6))
+	return b
+
 # --- Multiplayer -----------------------------------------------------------
 
 func profile_name() -> String:
@@ -1096,13 +1461,20 @@ func _page_multi(col: VBoxContainer) -> void:
 		look.text = "%s: %s" % [tr("Weather"), tr(LOOKS[int(options["look"])][0])]
 		_save())
 	who.add_child(look)
-	who.add_child(_note("Up to 8 players drive on the same map. The host picks weather and destination. Other traffic is different on every phone."))
+	var way := Ui.button("%s: %s" % [tr("Mode"), tr("Career" if options["room"] == 1 else "Free Drive")], func() -> void: pass, Ui.CYAN if options["room"] == 1 else Ui.SLATE, 22)
+	way.pressed.connect(func() -> void:
+		options["room"] = 1 - int(options["room"])
+		_save()
+		_page("multi"))
+	who.add_child(way)
+	who.add_child(_note("Career: the host starts a shift, everybody drives the same line and earns for their own career. If all finish, there is a team bonus.") if options["room"] == 1 else _note("Up to 8 players drive on the same map. The host picks weather and destination. Other traffic is different on every phone."))
 
 	var lan := _panel_column(r, "Same Wi-Fi or hotspot")
 	lan.add_child(Ui.button("Host a game", func() -> void:
 		_set_profile()
 		if net.host_lan():
 			net.look = int(options["look"])
+			net.career = int(options["room"]) == 1
 			_enter_room()
 		else:
 			_say("Could not open the room"), Ui.GREEN, 24))
@@ -1118,6 +1490,7 @@ func _page_multi(col: VBoxContainer) -> void:
 	web.add_child(Ui.button("Create a room", func() -> void:
 		_set_profile()
 		net.host_online()
+		net.career = int(options["room"]) == 1
 		net.look = int(options["look"])
 		_say("Connecting..."), Ui.GREEN, 24))
 	var code := _entry("", tr("Room code"), 6)
@@ -1128,7 +1501,7 @@ func _page_multi(col: VBoxContainer) -> void:
 			_say("Connecting...")
 		else:
 			_say("A room code has 6 letters"), Ui.BLUE, 22))
-	web.add_child(_note("Uses a free public server. Only your player name and the position of your bus are sent, but anyone with the code can see them."))
+	web.add_child(_note("Uses a free public server. Only your player name, your bus and your shift results are sent, but anyone with the code can see them."))
 	col.add_child(r)
 	_status = Ui.label("", 28, Ui.AMBER)
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1219,6 +1592,14 @@ func _enter_room() -> void:
 		_friend_joined(id)
 	_room_changed()
 	net.send_info()
+	_run = 0
+	if net.career:
+		if net.hosting:
+			toast(tr("Tap Start shift when everybody is here"))
+		elif net.call_.is_empty():
+			toast(tr("The host starts the shift"))
+		else:
+			_shift_called()
 
 ## The first spot along the terminal's kerb without another player's bus.
 func _free_place() -> Transform3D:
@@ -1232,7 +1613,7 @@ func _free_place() -> Transform3D:
 	return _spot("Bhubaneswar Bus Terminal")
 
 func _friend_joined(id: int) -> void:
-	if busy or stage != Stage.FREE or net.phase != Net.OPEN or friends.has(id):
+	if busy or stage not in [Stage.FREE, Stage.LINE] or net.phase != Net.OPEN or friends.has(id):
 		return
 	var f := RemoteBus.new()
 	add_child(f)
@@ -1269,7 +1650,7 @@ func _room_changed() -> void:
 func _room_closed(why: String) -> void:
 	for id: int in friends.keys():
 		_friend_left(id)
-	if stage == Stage.FREE and not busy:
+	if stage in [Stage.FREE, Stage.LINE] and not busy:
 		if is_instance_valid(_dialog):
 			_clear_dialog()
 			_hud.visible = true
@@ -1278,7 +1659,7 @@ func _room_closed(why: String) -> void:
 		_say(why)
 
 func _drive_together(delta: float) -> void:
-	if stage != Stage.FREE:
+	if stage not in [Stage.FREE, Stage.LINE]:
 		return
 	_tell -= delta
 	if _tell <= 0.0:
@@ -1293,7 +1674,7 @@ func _drive_together(delta: float) -> void:
 	for id: int in friends:
 		var f: RemoteBus = friends[id]
 		f.settle(bus)
-		if goal != "" and not _arrived.has(id) and absf(f.speed) < 0.5 and f.visible:
+		if stage == Stage.FREE and goal != "" and not _arrived.has(id) and absf(f.speed) < 0.5 and f.visible:
 			var rel := _spot(goal).affine_inverse() * f.global_position
 			if absf(rel.x) < 2.6 and absf(rel.z) < 8.0:
 				_arrived[id] = true

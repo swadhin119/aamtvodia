@@ -64,6 +64,17 @@ for i, e in enumerate(edges): deg[e["a"]].append(i); deg[e["b"]].append(i)
 R = [0.] * len(nodes)
 for n, es in deg.items(): R[n] = 0. if len(es) == 1 else max(CLASS[edges[i]["kind"]]["half"] for i in es) + 4.5
 for e in edges: e["c"] = CLASS[e["kind"]]; e["len"] = e["line"].length
+ROUND = [r - 4.5 for r in R]  # Radius of the asphalt disc at a junction
+for n, es in deg.items():  # Where two roads meet at a sharp angle, traffic has to stop farther back to be clear of the other road.
+    arms = []
+    for i in es:
+        e = edges[i]; q = e["line"].interpolate(20 if e["a"] == n else e["len"] - 20); arms.append((math.atan2(q.y - nodes[n][1], q.x - nodes[n][0]), e))
+    for x, (u, e) in enumerate(arms):
+        for v, f in arms[x + 1:]:
+            t = abs((u - v + math.pi) % math.tau - math.pi)
+            if t < math.radians(72):
+                h, k = e["c"]["half"], f["c"]["half"]; need = max(h, k) / math.sin(t) + min(h, k) / math.tan(t) + 1; R[n] = max(R[n], min(need, 30, .3 * min(edges[i]["len"] for i in es)))
+                print("sharp junction", nodes[n], round(math.degrees(t)), "deg, clear", round(R[n], 1), "wanted", round(need, 1))
 def over_water(e, x, z, m=0): return bool(e["bridge"]) and e["bridge"][1] - m < (x, z)[e["bridge"][0]] < e["bridge"][2] + m
 def at(line, s):
     s = min(max(s, 0), line.length)
@@ -100,7 +111,7 @@ def Tz(x, z):
 
 # --- Road polygons
 def seg(l, m=7): return shapely.segmentize(l, m)
-asph = unary_union([e["line"].buffer(e["c"]["half"], cap_style="round" if len(deg[e["a"]]) == 1 or len(deg[e["b"]]) == 1 else "flat") for e in edges] + [Point(nodes[i]).buffer(R[i] - 4.5 + .01) for i in range(len(nodes)) if R[i]])
+asph = unary_union([e["line"].buffer(e["c"]["half"], cap_style="round" if len(deg[e["a"]]) == 1 or len(deg[e["b"]]) == 1 else "flat") for e in edges] + [Point(nodes[i]).buffer(ROUND[i] + .01) for i in range(len(nodes)) if R[i]])
 asph = asph.buffer(5, quad_segs=5).buffer(-5, quad_segs=5).simplify(.04)
 walk = unary_union([e["line"].buffer(e["c"]["half"] + e["c"]["walk"], cap_style="round") for e in edges if e["c"]["walk"]]).difference(asph).simplify(.04)
 trim = lambda e, extra=0: (R[e["a"]] + extra, e["len"] - R[e["b"]] - extra)

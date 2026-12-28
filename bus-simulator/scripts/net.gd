@@ -8,13 +8,14 @@ signal opened                              ## In a room; the host's weather is k
 signal closed(why: String)                 ## Not in a room any more; `why` is a text to show.
 signal joined(id: int)
 signal left(id: int)
+signal shift_called                        ## The host starts a shift for the whole room.
 signal host_changed                        ## New weather, clock or shared destination.
 
 enum {OFF, OPENING, OPEN}
-enum {STATE = 1, INFO = 2, BYE = 3}
+enum {STATE = 1, INFO = 2, BYE = 3, JOB = 4}
 
 const MAGIC := 0xB5
-const VERSION := 2
+const VERSION := 3
 const MAX_PLAYERS := 8
 const PORT := 24690
 const BEACON_PORT := 24691
@@ -40,6 +41,7 @@ class Peer:
 	var shots: Array = []        ## Snapshots [local time, pos: Vector2, yaw, speed m/s, steer, flags, riders]
 	var offset := INF            ## Local clock minus the sender's, as low as seen: the least delayed packets.
 	var stamp := -1
+	var job := {}                ## Career shift, see send_job(); empty before the first one
 
 var phase := OFF
 var online := false
@@ -51,6 +53,9 @@ var profile := Peer.new()        ## This player, set by the game before entering
 var look := 0                    ## Decided by the host
 var clock := -1.0
 var goal := -1
+var job := {}                    ## This player's shift, written by the game
+var call_ := {}                  ## The host's current one: line, run, seed
+var career := false              ## The room drives career shifts
 var found := {}                  ## Games heard on the Wi-Fi: address -> [name, players, seen]
 var brokers := BROKERS           ## Replaced by the test.
 var _enet: ENetMultiplayerPeer
@@ -145,6 +150,9 @@ func leave() -> void:
 	hosting = false
 	peers = {}
 	_peek = {}
+	job = {}
+	call_ = {}
+	career = false
 	_budget = {}
 	_heard_host = false
 	_again = 0.0
@@ -293,6 +301,36 @@ func send_info() -> void:
 	b.append_array(n)
 	_send(INFO, b)
 
+## state: 0 no shift yet, 1 on the road, 2 finished. The host's line, run and seed are the ones everybody drives.
+func send_job() -> void:
+	if not career:
+		return
+	var b := PackedByteArray()
+	b.resize(13)
+	b[0] = job.get("line", 0)
+	b[1] = job.get("run", 0)
+	b.encode_u16(2, job.get("seed", 0))
+	b[4] = job.get("state", 0)
+	b[5] = job.get("stop", 0)
+	b.encode_u16(6, clampi(job.get("carried", 0), 0, 65535))
+	b.encode_u16(8, clampi(job.get("pay", 0), 0, 65535))
+	b[10] = clampi(roundi(job.get("stars", 0.0) * 10.0), 0, 50)
+	b[11] = clampi(job.get("rank", 0), 0, 255)
+	b[12] = 0
+	_send(JOB, b)
+
+func _take_job(id: int, b: PackedByteArray) -> void:
+	if b.size() != 13 or not peers.has(id) or b[0] >= Career.lines.size() or b[4] > 2:
+		return
+	var q: Peer = peers[id]
+	q.heard = now()
+	q.job = {"line": b[0], "run": b[1], "seed": b.decode_u16(2), "state": b[4], "stop": mini(b[5], Career.lines[b[0]]["stops"].size()), "carried": b.decode_u16(6), "pay": b.decode_u16(8), "stars": minf(b[10] / 10.0, 5.0), "rank": mini(b[11], Career.ranks.size() - 1)}
+	if q.host and not hosting:
+		career = true
+		if b[4] == 1 and b[1] != 0 and call_.get("run", 0) != b[1]:
+			call_ = q.job
+			shift_called.emit()
+
 func _take(p: PackedByteArray, from: int) -> void:
 	if p.size() < 7 or p.size() > 128 or p[0] != MAGIC or p[1] != VERSION:
 		return
@@ -312,6 +350,7 @@ func _take(p: PackedByteArray, from: int) -> void:
 	match p[2]:
 		STATE: _take_state(id, b)
 		INFO: _take_info(id, b)
+		JOB: _take_job(id, b)
 		BYE: _gone(id)
 
 func _take_state(id: int, b: PackedByteArray) -> void:
@@ -378,6 +417,7 @@ func _take_info(id: int, b: PackedByteArray) -> void:
 			host_changed.emit()
 	if fresh:
 		send_info()   # So the newcomer knows everybody at once.
+		send_job()
 		joined.emit(id)
 
 func _gone(id: int) -> void:
@@ -409,6 +449,7 @@ func _process(delta: float) -> void:
 	_info -= delta
 	if _info <= 0.0:
 		send_info()
+		send_job()
 	if _mouth:
 		_beacon -= delta
 		if _beacon <= 0.0:
