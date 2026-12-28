@@ -15,7 +15,7 @@ Godot 4.8 (Standard) + GDScript, Android ke liye.
 ## Controls
 | Phone | PC |
 |---|---|
-| Arrow buttons | A / D ya Left / Right |
+| Steering wheel ghumao (Settings mein Buttons ya Tilt bhi) | A / D ya Left / Right |
 | GO | W / Up |
 | BRAKE (rukne ke baad reverse) | S / Down |
 | View / Reset / Lights / Pause | C / R / L / Esc |

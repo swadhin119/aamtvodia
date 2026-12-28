@@ -10,6 +10,10 @@ const SECONDS_PER_MINUTE := 12.0
 const CRASH_FINE := 100
 const SECONDS_PER_PASSENGER := 0.2
 const LOOKS := [["Day", "day"], ["Sunset", "sunset"], ["Night", "night"], ["Rain", "rain"], ["Night rain", "night_rain"], ["Day and night", "day"]]
+## How far the on-screen wheel turns and how far the phone tilts to full lock, in degrees.
+const WHEEL_LOCK := [380.0, 270.0, 190.0]
+const TILT_LOCK := [42.0, 32.0, 23.0]
+enum {WHEEL, BUTTONS, TILT}
 const LEVELS := ["Low", "Medium", "High", "Ultra"]
 
 var missions: Array = []
@@ -18,7 +22,7 @@ var coins := 0
 var owned: Array = ["city"]
 var selected := "city"
 var paints := {}
-var options := {"quality": 1, "sound": true, "fps": false, "language": "en", "look": 0, "horn": 0, "name": ""}
+var options := {"quality": 1, "sound": true, "fps": false, "language": "en", "look": 0, "horn": 0, "name": "", "steer": 0, "sense": 1}
 
 var world: BusWorld
 var sky: SkyRig
@@ -59,6 +63,8 @@ var _route_edge := -1
 var _indoors := 0.0
 var _was_dark := false
 var _signal_buttons := {}
+var _wheel: SteeringWheel
+var _tilt := 0.0
 var _bay: MeshInstance3D
 var _tell := 0.0                   ## Until the next position packet
 var _moved_at_once := false
@@ -134,7 +140,7 @@ func _notification(what: int) -> void:
 		toggle_pause()
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventScreenDrag and not _on_control(event.position):
+	if event is InputEventScreenDrag and not _wheel.holds(event.index) and not _on_control(event.position):
 		camera.drag(event.relative)
 	if not event is InputEventKey or not event.is_pressed() or event.is_echo() or stage in [Stage.MENU, Stage.DONE] or busy:
 		return
@@ -151,9 +157,9 @@ func _on_control(p: Vector2) -> bool:
 	if not _hud.visible:
 		return false
 	for c in _hud.get_children():
-		if c is HoldButton and (c as Control).get_global_rect().grow(20).has_point(p):
+		if c is HoldButton and c.visible and (c as Control).get_global_rect().grow(20).has_point(p):
 			return true
-	return false
+	return _wheel.visible and _wheel.get_global_rect().has_point(p)
 
 # --- Level -----------------------------------------------------------------
 
@@ -490,6 +496,7 @@ func _process(delta: float) -> void:
 	Sounds.muffle(_indoors)
 	Sounds.ear = camera.global_position
 	sky.follow(camera, camera.mode == FollowCamera.Mode.COCKPIT and not camera.showroom)
+	_steer(delta)
 	if not _hud.visible:
 		return
 	_toast_time -= delta
@@ -582,6 +589,9 @@ func _build_ui() -> void:
 		s.custom_minimum_size = s.size
 		_pin(s, Vector2(0, 1), Vector2(item[2], -222))
 		_signal_buttons[item[1]] = s
+	_wheel = SteeringWheel.new(280.0)
+	_pin(_wheel, Vector2(0, 1), Vector2(28, -296))
+	apply_steering()
 	_toast = Ui.label("", 30, Ui.AMBER)
 	_toast.add_theme_constant_override("outline_size", 10)
 	_toast.add_theme_color_override("font_outline_color", Ui.NAVY)
@@ -702,6 +712,32 @@ func _show_dialog(title: String, lines: Array, buttons: Array) -> void:
 	col.add_child(r)
 	panel.add_child(col)
 	_dialog.add_child(panel)
+
+## Shows the chosen way to steer.
+func apply_steering() -> void:
+	var way := int(options["steer"])
+	var sense := clampi(int(options["sense"]), 0, 2)
+	_wheel.visible = way != BUTTONS
+	_wheel.follow = way == TILT
+	_wheel.lock = deg_to_rad(WHEEL_LOCK[sense])
+	_wheel.centre()
+	_tilt = 0.0
+	for n: String in ["steer_left", "steer_right"]:
+		(_hud.get_node(n) as Control).visible = way == BUTTONS
+	for side: int in _signal_buttons:   # The indicators sit right above whatever is there.
+		var b: Control = _signal_buttons[side]
+		b.offset_top = -222.0 if way == BUTTONS else -374.0
+		b.offset_bottom = b.offset_top + 48.0
+
+func _steer(delta: float) -> void:
+	if int(options["steer"]) == TILT:
+		# Gravity runs towards the lower edge of the screen; how far it leans sideways is the turn.
+		var g := Input.get_accelerometer()
+		var lean := rad_to_deg(atan2(g.x, Vector2(g.y, g.z).length())) if g.length() > 3.0 else 0.0
+		lean = signf(lean) * maxf(0.0, absf(lean) - 2.0)
+		_tilt = lerpf(_tilt, clampf(lean / TILT_LOCK[clampi(int(options["sense"]), 0, 2)], -1.0, 1.0), 1.0 - exp(-9.0 * delta))
+		_wheel.turned = _tilt * _wheel.lock
+	bus.wheel = _wheel.value() if _wheel.is_visible_in_tree() else 0.0
 
 # --- Menu ------------------------------------------------------------------
 
@@ -898,7 +934,7 @@ func _page_settings(col: VBoxContainer) -> void:
 	centre.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	centre.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var p := Ui.panel(Color(0.04, 0.06, 0.1, 0.88), 26, 10)
-	var list := Ui.column(18)
+	var list := Ui.column(14)
 	var g := Ui.row(10)
 	g.add_child(_wide("Graphics"))
 	for i in LEVELS.size():
@@ -926,6 +962,18 @@ func _page_settings(col: VBoxContainer) -> void:
 		hb.custom_minimum_size.x = 130
 		h.add_child(hb)
 	list.add_child(h)
+	for item: Array in [["Steering", "steer", ["Wheel", "Buttons", "Tilt"]], ["Sensitivity", "sense", ["Low", "Medium", "High"]]]:
+		var sr := Ui.row(10)
+		sr.add_child(_wide(item[0]))
+		for i in 3:
+			var sb := Ui.button(item[2][i], func() -> void:
+				options[item[1]] = i
+				apply_steering()
+				_save()
+				_page("settings"), Ui.AMBER if int(options[item[1]]) == i else Ui.SLATE, 22)
+			sb.custom_minimum_size.x = 130
+			sr.add_child(sb)
+		list.add_child(sr)
 	for item: Array in [["Sound", "sound"], ["Show FPS", "fps"]]:
 		var r := Ui.row(10)
 		r.add_child(_wide(item[0]))

@@ -28,6 +28,7 @@ var gear := "N"
 var rpm := 0.0                 # 0 at idle, 1 at the governor
 var train := Powertrain.new()
 var throttle := 0.0
+var wheel := 0.0               # Steering wheel or tilt, -1 left .. 1 right; keys and buttons win over it
 var brake_air := 0.0           # Pressure in the brake chambers, 0..1
 var air := 1.0                 # Pressure in the tanks, 0..1
 var grip := 0.75
@@ -110,6 +111,7 @@ func set_touch_action(action: String, pressed: bool) -> void:
 func release_all() -> void:
 	for k: String in _touch:
 		_touch[k] = false
+	wheel = 0.0
 	audio.horn(false)
 
 func place(xform: Transform3D) -> void:
@@ -215,6 +217,9 @@ func _physics_process(delta: float) -> void:
 	var gas := _held("accelerate", KEY_W, KEY_UP)
 	var brake := _held("brake", KEY_S, KEY_DOWN)
 	var steer := float(_held("steer_right", KEY_D, KEY_RIGHT)) - float(_held("steer_left", KEY_A, KEY_LEFT))
+	var smooth := steer == 0.0 and absf(wheel) > 0.004
+	if smooth:
+		steer = clampf(wheel, -1.0, 1.0)
 	var v := current_speed_kmh / 3.6
 	var m := mass()
 	_read_ground()
@@ -268,6 +273,8 @@ func _physics_process(delta: float) -> void:
 	# The wheel turns quickly when parking and gently at speed. Past the grip limit the nose runs wide.
 	var limit := minf(MAX_STEER, atan(WHEELBASE * minf(4.0, grip * 5.4) / maxf(v * v, 0.01)))
 	var rate := lerpf(0.9, 0.42, clampf(absf(v) / 24.0, 0.0, 1.0))
+	if smooth:   # The driver's hands set the pace; only the hydraulics hold them back a little.
+		rate = lerpf(1.7, 0.75, clampf(absf(v) / 24.0, 0.0, 1.0))
 	steer_angle = move_toward(steer_angle, steer * limit, delta * (rate if steer != 0.0 else rate * 1.5))
 	steer_angle = clampf(steer_angle, -limit, limit)
 	var yaw := v / WHEELBASE * tan(steer_angle)
@@ -306,7 +313,7 @@ func _physics_process(delta: float) -> void:
 	current_speed_kmh = v * 3.6
 	_suspend(delta, clampf((v - _last_v) / delta, -12.0, 6.0), v * yaw)
 	_last_v = v
-	_update_signals(delta, steer)
+	_update_signals(delta, steer if absf(steer) > 0.08 else 0.0)
 	_update_visuals(delta, v)
 
 func _read_ground() -> void:

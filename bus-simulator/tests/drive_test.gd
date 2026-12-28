@@ -19,6 +19,8 @@ func _ready() -> void:
 	add_child(game)
 	while game.busy or game.bus == null:
 		await get_tree().process_frame
+	game.options["steer"] = Game.BUTTONS   # The autopilot drives with the arrow buttons.
+	game.apply_steering()
 	var arg := OS.get_cmdline_user_args()[0]
 	if arg == "ui":
 		await _ui_checks()
@@ -80,6 +82,7 @@ func _ui_checks() -> void:
 	check(game.bus._touch["accelerate"] and not game.bus._touch["steer_right"], "lifting one finger keeps the other")
 	touch("accelerate", false)
 	var here := game.world.nearest(Vector2(1440, 700), 3)
+	await _wheel_checks(here)
 	game.bus.place(game.world.lane_xform(here["edge"], here["s"], 1))
 	game.traffic.set_physics_process(false)
 	game.traffic.clear_near(game.bus.global_position)
@@ -438,3 +441,52 @@ func _net_checks(host: bool, way: String, file: String) -> void:
 	check(net.peers.size() < Net.MAX_PLAYERS and net.phase == Net.OPEN, "junk packets do no harm (%d players)" % net.peers.size())
 	check(await _until(func() -> bool: return net.phase == Net.OFF, 15.0) and game.friends.is_empty(), "the room closes when the host leaves")
 	check(game.stage == Game.Stage.FREE and not get_tree().paused and game._hud.visible, "the drive goes on alone")
+
+func _finger(index: int, at_: Vector2, pressed: bool, drag := false) -> void:
+	var e: InputEvent = InputEventScreenDrag.new() if drag else InputEventScreenTouch.new()
+	e.index = index
+	e.position = get_viewport().get_screen_transform() * at_
+	if not drag:
+		e.pressed = pressed
+	Input.parse_input_event(e)
+
+## Turns the on-screen wheel with one finger while another holds GO.
+func _wheel_checks(here: Dictionary) -> void:
+	game.options["steer"] = Game.WHEEL
+	game.apply_steering()
+	game.traffic.set_physics_process(false)
+	game.bus.place(game.world.lane_xform(here["edge"], here["s"], 1))
+	game.world.stream_now(game.bus.global_position)
+	game.traffic.clear_near(game.bus.global_position)
+	var w := game._wheel
+	check(w.is_visible_in_tree() and not game._hud.get_node("steer_left").visible, "the wheel replaces the arrows")
+	for b: Control in game._signal_buttons.values():
+		check(not b.get_global_rect().intersects(w.get_global_rect()), "wheel and indicator do not overlap")
+	var hub := w.get_global_rect().get_center()
+	var look := game.camera.look
+	for way: float in [1.0, -1.0]:
+		var x := game.bus.global_basis.x
+		touch("accelerate", true)
+		_finger(7, hub + Vector2(0, -110), true)
+		await get_tree().process_frame
+		for i in 24:   # A quarter turn and a bit, ending outside the wheel.
+			_finger(7, hub + Vector2(0, -110.0 - i * 4.0).rotated(way * deg_to_rad(i * 5.0)), true, true)
+			await get_tree().physics_frame
+		for i in 60:
+			await get_tree().physics_frame
+		check(absf(w.turned - way * deg_to_rad(115)) < 0.1, "wheel follows the finger (%d degrees)" % roundi(rad_to_deg(w.turned)))
+		check(game.bus.steer_angle * way > 0.03 and game.bus._touch["accelerate"], "bus steers with it, foot still on GO (%.2f)" % game.bus.steer_angle)
+		check((-game.bus.global_basis.z).dot(x) * way > 0.02, "and turns that way")
+		_finger(7, hub, false)
+		for i in 60:
+			await get_tree().physics_frame
+		check(w.turned == 0.0 and absf(game.bus.steer_angle) < 0.01, "let go, it runs back to the middle")
+	check(game.camera.look.distance_to(look) < 0.01, "turning the wheel does not move the camera")
+	touch("accelerate", false)
+	game.options["steer"] = Game.TILT
+	game.apply_steering()
+	for i in 10:
+		await get_tree().process_frame
+	check(w.visible and w.turned == 0.0, "tilt: no sensor, no turn")
+	game.options["steer"] = Game.BUTTONS
+	game.apply_steering()
