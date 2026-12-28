@@ -64,6 +64,7 @@ class Car:
 
 var world: BusWorld
 var bus: BusController
+var others: Array = []     ## Buses of other players; vehicles here keep clear of them too.
 var cars: Array[Car] = []
 var _busy := {}
 var _voices := []   # [player, car, level]
@@ -188,6 +189,16 @@ func _physics_process(delta: float) -> void:
 					gap = d
 					lead = o
 					lead_v = maxf(0.0, o.speed * o.fwd.dot(car.fwd))
+		for o in others:
+			if is_instance_valid(o) and o.visible:
+				var c := Vector2(o.global_position.x, o.global_position.z)
+				if c.distance_squared_to(car.pos) < 3600.0:
+					for k: float in [-4.5, 0.0, 4.5]:
+						var d := _ahead(car, c + o.course * k, car.length * 0.5 + 2.2, 1.35 + car.width * 0.5 + 0.35, Vector2.ZERO)
+						if d < gap:
+							gap = d
+							lead = null
+							lead_v = maxf(0.0, o.speed * o.course.dot(car.fwd))
 		for k: float in [-4.5, 0.0, 4.5]:
 			var d := _ahead(car, here + bus_f * k, car.length * 0.5 + 2.2, 1.35 + car.width * 0.5 + 0.35, Vector2.ZERO)
 			if d < gap:

@@ -11,6 +11,7 @@ const WIDTH := {"highway": 20.0, "avenue": 19.0, "street": 12.0, "rural": 10.0}
 var world: BusWorld
 var bus: BusController
 var traffic: Traffic
+var others: Array = []      ## Buses of other players
 var path := PackedVector2Array()
 var goal := ""
 var scale_ := 0.32          # Pixels per metre
@@ -86,6 +87,21 @@ func _draw() -> void:
 			var w := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 19).x
 			draw_string_outline(font, q + Vector2(-w * 0.5, 32), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 19, 7, Color(0.05, 0.06, 0.09))
 			draw_string(font, q + Vector2(-w * 0.5, 32), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color.WHITE)
+	for o: Variant in others:
+		if not is_instance_valid(o) or not o.visible:
+			continue
+		var q := xf * Vector2(o.global_position.x, o.global_position.z)
+		var u: Vector2 = (o.course as Vector2).rotated(_angle()).normalized()
+		if not Rect2(Vector2.ZERO, size).has_point(q):
+			if full:
+				continue
+			q = q.clamp(Vector2(9, 9), size - Vector2(9, 9))
+		var w := u.orthogonal() * 6.0
+		draw_colored_polygon(PackedVector2Array([q + u * 11, q - u * 7 + w, q - u * 3, q - u * 7 - w]), Color(1, 0.85, 0.2))
+		draw_polyline(PackedVector2Array([q + u * 11, q - u * 7 + w, q - u * 3, q - u * 7 - w, q + u * 11]), Color(0.05, 0.06, 0.09), 1.5, true)
+		if full or q.distance_to(size * 0.5) < size.y:
+			draw_string_outline(font, q + Vector2(10, -6), o.peer.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 20 if full else 14, 5, Color(0.05, 0.06, 0.09))
+			draw_string(font, q + Vector2(10, -6), o.peer.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 20 if full else 14, Color(1, 0.92, 0.55))
 	var f := Vector2(-bus.global_basis.z.x, -bus.global_basis.z.z).rotated(_angle()).normalized()
 	var s := f.orthogonal()
 	var b := xf * here

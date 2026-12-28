@@ -35,6 +35,12 @@ Har file ka licence uske page par CC0 check kiya gaya. `tools/build_recorded_sou
 - Skies: [kloofendal_48d_partly_cloudy_puresky](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky), [kloppenheim_06_puresky](https://polyhaven.com/a/kloppenheim_06_puresky), [kloofendal_overcast_puresky](https://polyhaven.com/a/kloofendal_overcast_puresky)
 - Plants: [island_tree_02](https://polyhaven.com/a/island_tree_02), [grass_medium_01](https://polyhaven.com/a/grass_medium_01)
 
+- Bus ke andar ka kapda, leather, jacquard (`tools/build_interior_texture.py`): [poly_wool_herringbone](https://polyhaven.com/a/poly_wool_herringbone), [leather_white](https://polyhaven.com/a/leather_white), [fabric_leather_02](https://polyhaven.com/a/fabric_leather_02), [floral_jacquard](https://polyhaven.com/a/floral_jacquard)
+
+## Log (passengers, driver, pedestrians)
+Sharir, chehre, baal aur kapdon ka data: MakeHuman, CC0 1.0 (September 2020 se), Data Collection AB, Joel Palmius, Jonas Hauquier. Community packs suits01, dress01, hair01, CC0 1.0: Margaret Toigo, Elvaerwyn, culturalibre, RehmanPolanski, aethelraed, mindfront, wdg. Data npm package `ara3d-data` 1.4.0 (CC0 1.0) se padha gaya.
+Saree, kurta, dupatta, poses, chalne ka tareeka aur animation is project ke apne hain: `tools/people.py`, `tools/build_people.py`, `tools/build_people_textures.py`.
+
 ## Is project ke apne (original)
 Bus, traffic gaadiyan, buildings, map, HUD: `tools/` ki scripts se bane. Baaki sounds (turbo, tyre dry/wet, wiper, thump, car engine, auto, zyada tar horns): `tools/build_sounds.py`.
 
@@ -42,7 +48,7 @@ Bus, traffic gaadiyan, buildings, map, HUD: `tools/` ki scripts se bane. Baaki s
 | Asset | Specification |
 |---|---|
 | Indian intercity bus (scan ya artist model) | glTF, metre scale, 12 m, 40-60k tris + LOD 15k/4k, alag node: 6 wheels, steering, door, wipers, mirrors; 2K albedo/normal/ORM; bina brand logo, commercial licence |
-| Traffic: hatchback, SUV, truck, auto-rickshaw, bike, tractor | glTF, 8-15k tris + LOD 3k, alag wheels, 1K texture, light ke alag materials |
-| Log (driver, passengers, pedestrians) | rigged glTF, 3-5k tris, walk/idle/sit animation, Indian kapde, 1K texture |
+| Traffic: hatchback, SUV, truck, auto-rickshaw, bike, tractor (scan ya artist model) | glTF, 8-15k tris + LOD 3k, alag wheels, 1K texture, light ke alag materials |
+| Indian logon ke 3D scan (abhi ke chehre MakeHuman se bane hain) | rigged glTF, 3-5k tris, walk/idle/sit animation, Indian kapde, 1K texture |
 | Same bus ka engine, load ke saath | 48 kHz WAV, 650/950/1300/1700/2150 rpm, throttle on aur off, exhaust + cabin mic, 8-10 s har ek |
 | Auto-rickshaw engine, wiper, geela road tyre, Indian pressure horn | 48 kHz WAV, bina background awaaz, 5-10 s |

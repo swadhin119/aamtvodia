@@ -22,7 +22,6 @@ class Queuer:
 var world: BusWorld
 var traffic: Traffic
 var queue: Array[Queuer] = []
-var extra: Array = []          ## Drivers of other players' buses: [Transform3D, kind, seed, pose].
 var _nodes: Array[MultiMeshInstance3D] = []
 var _bufs: Array[PackedFloat32Array] = []
 var _pick := PackedFloat32Array()   # x y z yaw seed near? of the walkers in range
@@ -128,9 +127,6 @@ func _process(delta: float) -> void:
 			var x := car.body.get_global_transform_interpolated()
 			for c: Array in car.crew:   # [seat, figure, pose, seed]
 				People.put(_bufs[c[1] * 2 + int(d > 17.0)], x * Transform3D(Basis.IDENTITY, c[0]), People.colour(c[1], c[3]), c[2], c[2], 0.0, c[1])
-	for e: Array in extra:
-		if e[0].origin.distance_to(eye) < 95.0:
-			People.put(_bufs[e[1] * 2 + int(e[0].origin.distance_to(eye) > 17.0)], e[0], People.colour(e[1], e[2]), e[3], e[3], 0.0, e[1])
 	for i in _nodes.size():
 		People.fill(_nodes[i], _bufs[i])
 

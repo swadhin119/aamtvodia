@@ -18,7 +18,7 @@ var coins := 0
 var owned: Array = ["city"]
 var selected := "city"
 var paints := {}
-var options := {"quality": 1, "sound": true, "fps": false, "language": "en", "look": 0, "horn": 0}
+var options := {"quality": 1, "sound": true, "fps": false, "language": "en", "look": 0, "horn": 0, "name": ""}
 
 var world: BusWorld
 var sky: SkyRig
@@ -27,6 +27,8 @@ var traffic: Traffic
 var camera: FollowCamera
 var ambience: Ambience
 var crowd: Crowd
+var net: Net
+var friends := {}                 ## Player id -> RemoteBus
 var stage := Stage.MENU
 var mission: Dictionary = {}
 var time_left := 0.0
@@ -58,6 +60,12 @@ var _indoors := 0.0
 var _was_dark := false
 var _signal_buttons := {}
 var _bay: MeshInstance3D
+var _tell := 0.0                   ## Until the next position packet
+var _moved_at_once := false
+var _arrived := {}
+var _status: Label                ## On the multiplayer page
+var _games: VBoxContainer
+var _games_shown := "-"
 
 func _ready() -> void:
 	Strings.install()
@@ -87,6 +95,13 @@ func _ready() -> void:
 	ambience = Ambience.new()
 	ambience.world = world
 	add_child(ambience)
+	net = Net.new()
+	add_child(net)
+	net.opened.connect(_room_opened)
+	net.closed.connect(_room_closed)
+	net.joined.connect(_friend_joined)
+	net.left.connect(_friend_left)
+	net.host_changed.connect(_room_changed)
 	_build_bay()
 	_build_ui()
 	show_menu()
@@ -115,7 +130,7 @@ func _notification(what: int) -> void:
 				_page("home")
 		elif stage != Stage.DONE:
 			toggle_pause()
-	elif what == NOTIFICATION_APPLICATION_PAUSED and stage not in [Stage.MENU, Stage.DONE] and not get_tree().paused:
+	elif what == NOTIFICATION_APPLICATION_PAUSED and net.phase != Net.OPEN and stage not in [Stage.MENU, Stage.DONE] and not get_tree().paused:
 		toggle_pause()
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -156,6 +171,9 @@ func can_drive(m: Dictionary) -> bool:
 
 func _spawn(at: Transform3D, cars: int) -> void:
 	crowd.queue.clear()
+	for f: RemoteBus in friends.values():
+		f.queue_free()
+	friends = {}
 	for n: Node in [bus, traffic]:
 		if is_instance_valid(n):
 			remove_child(n)
@@ -239,6 +257,7 @@ func _begin(s: Stage, at: Transform3D, cars: int, look: String, foggy: bool) -> 
 	busy = false
 
 func start_free() -> void:
+	net.leave()
 	mission = {}
 	await _begin(Stage.FREE, _spot("Bhubaneswar Bus Terminal"), 22, LOOKS[int(options["look"])][1], false)
 	if int(options["look"]) == LOOKS.size() - 1:
@@ -247,6 +266,7 @@ func start_free() -> void:
 	bus.set_board("Free Drive")
 
 func start_mission(m: Dictionary) -> void:
+	net.leave()
 	mission = m
 	var cars: int = {"Light": 14, "Normal": 22, "Heavy": 30}.get(m.get("traffic", "Normal"), 22)
 	var look: String = m.get("time", "day")
@@ -268,6 +288,9 @@ func recover() -> void:
 	traffic.clear_near(x.origin)
 	bus.place(x)
 	camera.snap()
+	_moved_at_once = true
+	for f: RemoteBus in friends.values():
+		f.become_ghost()
 
 func set_goal(n: String) -> void:
 	goal = n
@@ -319,6 +342,8 @@ func _physics_process(delta: float) -> void:
 	if busy or not is_instance_valid(bus):
 		return
 	world.stream(bus.global_position)
+	if net.phase == Net.OPEN:
+		_drive_together(delta)
 	if stage in [Stage.MENU, Stage.DONE]:
 		return
 	var p := bus.global_position
@@ -329,8 +354,13 @@ func _physics_process(delta: float) -> void:
 		_update_route()
 	if stage == Stage.FREE:
 		if goal != "" and at_stop(goal):
-			toast(tr("Arrived!"))
-			set_goal("")
+			if net.phase != Net.OPEN:
+				toast(tr("Arrived!"))
+			if net.phase != Net.OPEN:
+				set_goal("")
+			elif not _arrived.has(net.me):
+				_arrived[net.me] = true
+				toast(tr("Arrived!") if _arrived.size() > 1 else tr("You arrived first!"))
 		return
 	var total := float(mission["passengers"])
 	match stage:
@@ -386,6 +416,19 @@ func _finish(won: bool) -> void:
 		Ui.button("Play again", start_mission.bind(mission)), Ui.button("Menu", show_menu, Ui.SLATE)])
 
 func toggle_pause() -> void:
+	if net.phase == Net.OPEN:   # The others drive on, so nothing stops here; the bus just gets no gas.
+		if is_instance_valid(_dialog):
+			_clear_dialog()
+			_hud.visible = true
+			return
+		_map_screen.visible = false
+		_hud.visible = false
+		bus.release_all()
+		var names: Array = [_room_line(), profile_name() + "  (%s)" % tr("you")]
+		for q: Net.Peer in net.peers.values():
+			names.append(q.name)
+		_show_dialog("Multiplayer", names, [Ui.button("Resume", toggle_pause, Ui.GREEN), Ui.button("Leave room", show_menu, Ui.SLATE)])
+		return
 	if get_tree().paused:
 		get_tree().paused = false
 		_clear_dialog()
@@ -401,7 +444,7 @@ func toggle_pause() -> void:
 func toggle_map() -> void:
 	_map_screen.visible = not _map_screen.visible
 	_hud.visible = not _map_screen.visible
-	get_tree().paused = _map_screen.visible
+	get_tree().paused = _map_screen.visible and net.phase != Net.OPEN
 	if _map_screen.visible:
 		bus.release_all()
 		_big.centre = Vector2(bus.global_position.x, bus.global_position.z)
@@ -432,6 +475,8 @@ func toast(text: String) -> void:
 	_toast_time = 3.5
 
 func _process(delta: float) -> void:
+	if _games:
+		_list_games()
 	_fps.visible = options["fps"]
 	if options["fps"]:
 		_fps.text = "%d FPS" % Engine.get_frames_per_second()
@@ -456,7 +501,7 @@ func _process(delta: float) -> void:
 	_timer.visible = stage != Stage.FREE
 	var dist := "" if route_m <= 0.0 else "   %.1f km" % (route_m / 1000.0) if route_m > 950.0 else "   %d m" % (roundi(route_m / 10.0) * 10)
 	if stage == Stage.FREE:
-		_title.text = tr("Free Drive")
+		_title.text = tr("Free Drive") if net.phase != Net.OPEN else _room_line()
 		_task.text = tr("Explore the whole map") if goal == "" else tr(goal) + dist
 		return
 	_title.text = tr(mission["name"])
@@ -571,8 +616,17 @@ func _build_map_screen() -> void:
 	_big.round_corners = false
 	_big.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_big.picked.connect(func(n: String) -> void:
-		if stage == Stage.FREE:
-			set_goal(n))
+		if stage != Stage.FREE:
+			return
+		if net.phase == Net.OPEN and not net.hosting:
+			toast(tr("The host sets the destination"))
+			toggle_map()
+			return
+		set_goal(n)
+		if net.phase == Net.OPEN:
+			_arrived = {}
+			net.goal = world.places.keys().find(n)
+			net.send_info())
 	_map_screen.add_child(_big)
 	var bar := Ui.panel(Color(0.13, 0.13, 0.15, 0.95), 8, 0)
 	bar.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
@@ -652,6 +706,7 @@ func _show_dialog(title: String, lines: Array, buttons: Array) -> void:
 # --- Menu ------------------------------------------------------------------
 
 func show_menu() -> void:
+	net.leave()
 	mission = {}
 	var h := world.nearest(Vector2(1400, 70), 3)
 	await _begin(Stage.MENU, world.lane_xform(h["edge"], h["s"], 1), 14, "sunset", false)
@@ -663,6 +718,11 @@ func show_menu() -> void:
 	_page("home")
 
 func _page(n: String) -> void:
+	net.listen(n == "multi")
+	if n != "multi" and net.phase == Net.OPENING:
+		net.leave()
+	_status = null
+	_games = null
 	_menu.set_meta("page", n)
 	camera.look = Vector2.ZERO
 	for c in _menu.get_children():
@@ -688,7 +748,7 @@ func _page(n: String) -> void:
 	var top := Ui.row()
 	if n != "home":
 		top.add_child(Ui.button("Back", _page.bind("home"), Ui.SLATE, 26, -0.25))
-	var title := Ui.label({"home": "ULTIMATE BUS SIMULATOR", "play": "Choose a mission", "garage": "Garage", "settings": "Settings"}[n], 48)
+	var title := Ui.label({"home": "ULTIMATE BUS SIMULATOR", "play": "Choose a mission", "garage": "Garage", "settings": "Settings", "multi": "Multiplayer"}[n], 48)
 	title.add_theme_constant_override("outline_size", 10)
 	title.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
 	top.add_child(title)
@@ -709,11 +769,18 @@ func _page(n: String) -> void:
 			var play := _big_button("Play", _page.bind("play"), Ui.AMBER)
 			play.custom_minimum_size = Vector2(300, 92)
 			play.add_theme_font_size_override("font_size", 48)
-			r.add_child(play)
+			var duo := Ui.column(12)
+			duo.size_flags_vertical = Control.SIZE_SHRINK_END
+			var multi := _big_button("Multiplayer", _page.bind("multi"), Ui.GREEN)
+			multi.custom_minimum_size = Vector2(300, 66)
+			duo.add_child(multi)
+			duo.add_child(play)
+			r.add_child(duo)
 			col.add_child(r)
 		"play": _page_play(col)
 		"garage": _page_garage(col)
 		"settings": _page_settings(col)
+		"multi": _page_multi(col)
 
 func _big_button(t: String, cb: Callable, color: Color) -> Button:
 	var b := Ui.button(t, cb, color, 32)
@@ -876,3 +943,239 @@ func _wide(t: String) -> Label:
 	var l := Ui.label(t, 28)
 	l.custom_minimum_size.x = 190
 	return l
+
+# --- Multiplayer -----------------------------------------------------------
+
+func profile_name() -> String:
+	var n := Net.clean_name(str(options.get("name", "")))
+	return n if n != "" else "Driver"
+
+func _room_line() -> String:
+	return "%s %s   %d %s" % [tr("Room") if net.online else "Wi-Fi", net.code, net.peers.size() + 1, tr("players")]
+
+func _set_profile() -> void:
+	var s := bus_spec(selected)
+	net.profile.name = profile_name()
+	net.profile.color = Color(s["color"])
+	net.profile.accent = Color(s["accent"])
+	net.profile.metallic = clampf(float(s.get("metallic", 0.6)), 0.0, 1.0)
+	net.profile.horn = int(options["horn"])
+
+func _page_multi(col: VBoxContainer) -> void:
+	var r := Ui.row(18)
+	r.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var who := _panel_column(r, "Your name")
+	var edit := _entry(profile_name() if options.get("name", "") != "" else "", "Driver", 14)
+	edit.text_changed.connect(func(t: String) -> void:
+		options["name"] = Net.clean_name(t)
+		_save())
+	who.add_child(edit)
+	var look := Ui.button("%s: %s" % [tr("Weather"), tr(LOOKS[int(options["look"])][0])], func() -> void: pass, Ui.SLATE, 22)
+	look.pressed.connect(func() -> void:
+		options["look"] = (int(options["look"]) + 1) % LOOKS.size()
+		look.text = "%s: %s" % [tr("Weather"), tr(LOOKS[int(options["look"])][0])]
+		_save())
+	who.add_child(look)
+	who.add_child(_note("Up to 8 players drive on the same map. The host picks weather and destination. Other traffic is different on every phone."))
+
+	var lan := _panel_column(r, "Same Wi-Fi or hotspot")
+	lan.add_child(Ui.button("Host a game", func() -> void:
+		_set_profile()
+		if net.host_lan():
+			net.look = int(options["look"])
+			_enter_room()
+		else:
+			_say("Could not open the room"), Ui.GREEN, 24))
+	_games = Ui.column(6)
+	_games_shown = "-"
+	lan.add_child(_games)
+	var ip := _entry("", "192.168.", 15)
+	ip.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER_DECIMAL
+	lan.add_child(ip)
+	lan.add_child(Ui.button("Join by address", func() -> void: _join_lan(ip.text.strip_edges()), Ui.BLUE, 22))
+
+	var web := _panel_column(r, "Internet")
+	web.add_child(Ui.button("Create a room", func() -> void:
+		_set_profile()
+		net.host_online()
+		net.look = int(options["look"])
+		_say("Connecting..."), Ui.GREEN, 24))
+	var code := _entry("", tr("Room code"), 6)
+	web.add_child(code)
+	web.add_child(Ui.button("Join room", func() -> void:
+		_set_profile()
+		if net.join_online(code.text):
+			_say("Connecting...")
+		else:
+			_say("A room code has 6 letters"), Ui.BLUE, 22))
+	web.add_child(_note("Uses a free public server. Only your player name and the position of your bus are sent, but anyone with the code can see them."))
+	col.add_child(r)
+	_status = Ui.label("", 28, Ui.AMBER)
+	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(_status)
+
+func _panel_column(parent: Control, title: String) -> VBoxContainer:
+	var p := Ui.panel(Color(0.04, 0.06, 0.1, 0.88), 18, 10)
+	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	var c := Ui.column(12)
+	c.custom_minimum_size.x = 330
+	c.add_child(Ui.label(title, 28, Ui.AMBER))
+	p.add_child(c)
+	parent.add_child(p)
+	return c
+
+func _entry(text: String, hint: String, longest: int) -> LineEdit:
+	var e := LineEdit.new()
+	e.text = text
+	e.placeholder_text = hint
+	e.max_length = longest
+	e.custom_minimum_size.y = 56
+	e.add_theme_font_size_override("font_size", 26)
+	for st: String in ["normal", "focus"]:
+		var sb := Ui.box(Color(1, 1, 1, 0.10), 8, 12)
+		sb.border_color = Ui.AMBER if st == "focus" else Color(1, 1, 1, 0.35)
+		sb.set_border_width_all(2)
+		e.add_theme_stylebox_override(st, sb)
+	e.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	return e
+
+func _note(text: String) -> Label:
+	var l := Ui.label(text, 18, Color(0.72, 0.80, 0.90))
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size.x = 300
+	return l
+
+func _say(text: String) -> void:
+	if is_instance_valid(_status):
+		_status.text = text
+
+func _join_lan(address: String) -> void:
+	_set_profile()
+	_say("Connecting..." if net.join_lan(address) else "This is not a valid address")
+
+func _list_games() -> void:
+	var key := str(net.found.keys()) + str(net.found.values().map(func(v: Array) -> String: return "%s%d" % [v[0], v[1]]))
+	if key == _games_shown:
+		return
+	_games_shown = key
+	for c in _games.get_children():
+		c.queue_free()
+	if net.found.is_empty():
+		_games.add_child(_note("Looking for games nearby..."))
+	for a: String in net.found.keys().slice(0, 3):
+		var b := Ui.button("%s   %d/%d" % [net.found[a][0], net.found[a][1], Net.MAX_PLAYERS], _join_lan.bind(a), Ui.AMBER, 22)
+		b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		_games.add_child(b)
+
+func _room_opened() -> void:
+	if net.hosting:
+		net.look = int(options["look"])
+	_enter_room()
+
+func _look_of(i: int) -> String:
+	return LOOKS[clampi(i, 0, LOOKS.size() - 1)][1]
+
+func _enter_room() -> void:
+	net.listen(false)
+	mission = {}
+	_arrived = {}
+	busy = true
+	_say("Connecting...")
+	for i in 90:   # Moments later it is known where the others stand.
+		if net.peers.values().all(func(q: Net.Peer) -> bool: return not q.shots.is_empty()):
+			break
+		await get_tree().process_frame
+	busy = false
+	if net.phase != Net.OPEN:
+		return
+	await _begin(Stage.FREE, _free_place(), 18, _look_of(net.look), false)
+	if net.phase != Net.OPEN:   # It closed while the map was loading.
+		return
+	if net.look == LOOKS.size() - 1:
+		sky.start_clock(9.0 if net.hosting or net.clock < 0.0 else net.clock)
+	bus.set_board(profile_name())
+	for id: int in net.peers:
+		_friend_joined(id)
+	_room_changed()
+	net.send_info()
+
+## The first spot along the terminal's kerb without another player's bus.
+func _free_place() -> Transform3D:
+	for i in 12:
+		var x := _spot("Bhubaneswar Bus Terminal", i * 15.0)
+		var clear := true
+		for q: Net.Peer in net.peers.values():
+			clear = clear and (q.shots.is_empty() or (q.shots[-1][1] as Vector2).distance_to(Vector2(x.origin.x, x.origin.z)) > 14.0)
+		if clear:
+			return x
+	return _spot("Bhubaneswar Bus Terminal")
+
+func _friend_joined(id: int) -> void:
+	if busy or stage != Stage.FREE or net.phase != Net.OPEN or friends.has(id):
+		return
+	var f := RemoteBus.new()
+	add_child(f)
+	f.setup_remote(world, net, net.peers[id])
+	friends[id] = f
+	_share_friends()
+	toast("%s: %s" % [tr("Joined"), net.peers[id].name])
+
+func _friend_left(id: int) -> void:
+	if friends.has(id):
+		toast("%s: %s" % [tr("Left"), friends[id].peer.name])
+		friends[id].queue_free()
+		friends.erase(id)
+		_share_friends()
+
+func _share_friends() -> void:
+	var list: Array = friends.values()
+	traffic.others = list
+	for v: MapView in [_mini, _nav, _big]:
+		v.others = list
+
+func _room_changed() -> void:
+	if busy or stage != Stage.FREE or net.phase != Net.OPEN or net.hosting:
+		return
+	var names := world.places.keys()
+	var to: String = names[net.goal] if net.goal >= 0 and net.goal < names.size() else ""
+	if to != goal:
+		_arrived = {}
+		set_goal(to)
+		if to != "":
+			toast("%s: %s" % [tr("New destination"), tr(to)])
+
+## The game goes on alone where it is.
+func _room_closed(why: String) -> void:
+	for id: int in friends.keys():
+		_friend_left(id)
+	if stage == Stage.FREE and not busy:
+		if is_instance_valid(_dialog):
+			_clear_dialog()
+			_hud.visible = true
+		toast(tr(why))
+	else:
+		_say(why)
+
+func _drive_together(delta: float) -> void:
+	if stage != Stage.FREE:
+		return
+	_tell -= delta
+	if _tell <= 0.0:
+		_tell = 0.125 if net.online else 0.066
+		var flags := int(bus.headlights) | int(bus._was_braking) << 1 | int(bus.signal_side in [-1, 2]) << 2 | int(bus.signal_side in [1, 2]) << 3 | int(bus.door_open) << 4 | int(bus.audio._horn.playing) << 5 | int(bus.wipers) << 6 | int(_moved_at_once) << 7
+		_moved_at_once = false
+		net.send_state(Vector2(bus.global_position.x, bus.global_position.z), bus.global_rotation.y, bus.current_speed_kmh / 3.6, bus.steer_angle, flags, bus.riders)
+	if net.hosting:
+		net.clock = sky.clock
+	elif net.look == LOOKS.size() - 1 and net.clock >= 0.0 and absf(angle_difference(sky.clock / 24.0 * TAU, net.clock / 24.0 * TAU)) > 0.12:
+		sky.start_clock(net.clock)
+	for id: int in friends:
+		var f: RemoteBus = friends[id]
+		f.settle(bus)
+		if goal != "" and not _arrived.has(id) and absf(f.speed) < 0.5 and f.visible:
+			var rel := _spot(goal).affine_inverse() * f.global_position
+			if absf(rel.x) < 2.6 and absf(rel.z) < 8.0:
+				_arrived[id] = true
+				toast("%s %s" % [f.peer.name, tr("arrived first!") if _arrived.size() == 1 else tr("arrived")])

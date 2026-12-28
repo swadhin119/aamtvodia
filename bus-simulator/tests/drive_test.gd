@@ -1,6 +1,8 @@
 extends Node
 ## Plays the real game through its touch input. Run:
-##   godot --headless --fixed-fps 60 --path . res://tests/drive_test.tscn -- <mission index | ui | stream | physics>
+##   godot --headless --fixed-fps 60 --path . res://tests/drive_test.tscn -- <mission index | ui | stream | physics | people>
+## Multiplayer needs two of them at once, in real time (no --fixed-fps):  net_host lan <file>  and  net_join lan <file>;
+## `web` in place of `lan` goes through tests/broker.py on port 9001. The file passes the room code on.
 
 var game: Game
 var held := {}
@@ -22,6 +24,10 @@ func _ready() -> void:
 		await _ui_checks()
 	elif arg == "physics":
 		await _physics_checks()
+	elif arg == "people":
+		await _people_checks()
+	elif arg.begins_with("net_"):
+		await _net_checks(arg == "net_host", OS.get_cmdline_user_args()[1], OS.get_cmdline_user_args()[2])
 	elif arg == "stream":
 		await _streaming()
 	else:
@@ -303,3 +309,132 @@ func _autopilot() -> void:
 	dbg = [want, cruise, left]
 	touch("accelerate", v < want - 0.3)
 	touch("brake", v > want + 0.3 or (want < 0.3 and v > 0.05))
+
+func _until(what: Callable, seconds: float) -> bool:
+	var end := Net.now() + seconds
+	while Net.now() < end:
+		if what.call():
+			return true
+		await get_tree().process_frame
+	return what.call()
+
+func _people_checks() -> void:
+	await game.start_mission(game.missions[0])
+	game.traffic.set_physics_process(false)
+	for i in 60:
+		await get_tree().process_frame
+	check(game.crowd.queue.size() > 5, "people wait at the stop (%d)" % game.crowd.queue.size())
+	var drawn := 0
+	for n: MultiMeshInstance3D in game.crowd._nodes:
+		drawn += n.multimesh.instance_count
+	check(drawn > 10, "people are drawn (%d)" % drawn)
+	game.set_physics_process(false)   # Else the mission starts boarding by itself.
+	game.bus.place(game._spot(game.mission["start"]))
+	var full := game.crowd.queue.size()
+	game.crowd.board(game._kerb(BusController.DOOR), game._in_line)
+	for i in 60 * 14:
+		await get_tree().process_frame
+	check(game.crowd.queue.size() == full - 1, "the first in line gets on and vanishes at the door (%d of %d left)" % [game.crowd.queue.size(), full])
+	game.bus.set_riders(23)
+	drawn = 0
+	for n in game.bus._riders:
+		drawn += n.multimesh.instance_count
+	check(drawn == 23, "every passenger has a seat (%d)" % drawn)
+	var seats := {}
+	for i in BusController.SEATS:
+		seats[BusController.seat(i)] = true
+	check(seats.size() == BusController.SEATS, "no seat is given twice")
+	var crews := game.traffic.cars.filter(func(c: Traffic.Car) -> bool: return not c.crew.is_empty())
+	check(crews.size() > 5, "vehicles have drivers (%d)" % crews.size())
+
+func _net_checks(host: bool, way: String, file: String) -> void:
+	var net := game.net
+	net.brokers = {"A": ["ws://127.0.0.1:9009/mqtt"], "B": ["ws://127.0.0.1:9001/mqtt"]}   # The first one is down on purpose.
+	game.options["name"] = "Asha" if host else "Ravi\n\t<b>"
+	game.options["look"] = 5 if host else 0
+	game._page("multi")
+	game._set_profile()
+	if host:
+		if way == "lan":
+			check(net.host_lan(), "host opens a Wi-Fi room")
+			net.look = 5
+			await game._enter_room()
+		else:
+			net.host_online()
+			check(await _until(func() -> bool: return net.phase == Net.OPEN and not game.busy and game.stage == Game.Stage.FREE, 20.0), "host opens an internet room (%s), after one dead server" % net.code)
+		var f := FileAccess.open(file, FileAccess.WRITE)
+		f.store_string(net.code)
+		f.close()
+		check(await _until(func() -> bool: return game.friends.size() == 1, 40.0), "the other player shows up")
+		if game.friends.is_empty():
+			return
+		var ravi: RemoteBus = game.friends.values()[0]
+		check(ravi.peer.name == "Ravi<b>", "control characters are gone from the name (%s)" % ravi.peer.name)
+		game._big.picked.emit("Lake View Point")
+		game.bus.set_riders(12)
+		game.bus.set_signal(1)
+		game.bus.set_headlights(true)
+		for car in game.traffic.cars:
+			game.traffic._park(car)
+		game.traffic.set_physics_process(false)
+		game.bus._touch["accelerate"] = true
+		await _until(func() -> bool: return false, 6.0)
+		game.bus._touch["accelerate"] = false
+		game.bus._touch["brake"] = true
+		await _until(func() -> bool: return absf(game.bus.current_speed_kmh) < 0.1, 6.0)
+		game.bus._touch["brake"] = false
+		game.toggle_pause()
+		check(not get_tree().paused and is_instance_valid(game._dialog), "the menu does not stop a shared drive")
+		game.toggle_pause()
+		await _until(func() -> bool: return false, 5.0)
+		await game.show_menu()
+		check(net.phase == Net.OFF and game.friends.is_empty(), "host leaves")
+		await _until(func() -> bool: return false, 1.0)
+		return
+	check(await _until(func() -> bool: return FileAccess.file_exists(file) and FileAccess.get_file_as_string(file) != "", 40.0), "room is announced")
+	if way == "lan":
+		check(await _until(func() -> bool: return not net.found.is_empty(), 5.0), "the game is found on the network %s" % [net.found])
+		check(net.join_lan("127.0.0.1"), "joining")
+	else:
+		var code := FileAccess.get_file_as_string(file)
+		check(not net.join_online("ZZZZZZ") and not net.join_online("B2"), "bad codes are refused")
+		check(net.join_online(" " + code.to_lower()), "joining with %s" % code)
+	check(await _until(func() -> bool: return net.phase == Net.OPEN and not game.busy and game.stage == Game.Stage.FREE and game.friends.size() == 1, 25.0), "in the room, host's bus is here")
+	if game.friends.is_empty():
+		return
+	var asha: RemoteBus = game.friends.values()[0]
+	check(asha.peer.name == "Asha" and asha.peer.host, "name of the host")
+	check(net.look == 5 and game.sky.clock >= 0.0, "weather and clock come from the host")
+	check(await _until(func() -> bool: return asha.visible, 5.0), "it stands on the map")
+	var gap := asha.global_position.distance_to(game.bus.global_position)
+	check(gap > 12.0 and gap < 40.0, "buses start one behind the other (%.1f m)" % gap)
+	check(await _until(func() -> bool: return asha.solid, 3.0) and asha.collision_layer == 1, "it is solid")
+	game.traffic.set_physics_process(false)
+	var from := asha.global_position
+	var last := from
+	var jumps := 0.0
+	var top := 0.0
+	var end := Net.now() + 9.0
+	while Net.now() < end:
+		await get_tree().physics_frame
+		jumps = maxf(jumps, last.distance_to(asha.global_position))
+		last = asha.global_position
+		top = maxf(top, asha.speed)
+	check(asha.global_position.distance_to(from) > 8.0 and top > 3.0, "it drives (%.1f m, top %.1f m/s)" % [asha.global_position.distance_to(from), top])
+	check(jumps < 1.2, "it glides (largest step %.2f m)" % jumps)
+	check(asha.riders == 12 and asha.headlights and asha.signal_side == 1, "passengers, lamps and indicator are seen")
+	check(absf(asha.global_position.y - game.world.surface(asha.global_position.x, asha.global_position.z)) < 0.4, "it stands on the road")
+	check(game.goal == "Lake View Point", "the host's destination arrives")
+	# Whatever strangers send must not get anywhere.
+	var r := RandomNumberGenerator.new()
+	r.seed = 5
+	for i in 4000:
+		var p := PackedByteArray([Net.MAGIC, Net.VERSION, r.randi_range(0, 4)])
+		for k in r.randi_range(0, 60):
+			p.append(r.randi_range(0, 255))
+		if r.randf() < 0.5 and p.size() >= 7:
+			p.encode_u32(3, asha.peer.id if r.randf() < 0.3 and p[2] == 1 else r.randi_range(2, 90))
+		net._take(p, 0)
+	check(net.peers.size() < Net.MAX_PLAYERS and net.phase == Net.OPEN, "junk packets do no harm (%d players)" % net.peers.size())
+	check(await _until(func() -> bool: return net.phase == Net.OFF, 15.0) and game.friends.is_empty(), "the room closes when the host leaves")
+	check(game.stage == Game.Stage.FREE and not get_tree().paused and game._hud.visible, "the drive goes on alone")

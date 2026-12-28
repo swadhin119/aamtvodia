@@ -453,7 +453,7 @@ static func _make(n: String) -> Material:
 		"lamp_white": return std(Color(0.95, 0.97, 1.0), 0.15, 0.0, 1.0)
 		"lamp_red": return std(Color(0.7, 0.02, 0.02), 0.2, 0.0, 0.8)
 		"lamp_street": return std(Color(1.0, 0.8, 0.55), 0.3, 0.0, 0.1)
-		"gauges", "plate":
+		"gauges", "plate", "poster":
 			var g := std(Color.WHITE, 0.35, 0.0, 0.0, n)
 			g.vertex_color_use_as_albedo = false
 			if n == "gauges":
